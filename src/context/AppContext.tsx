@@ -1,0 +1,763 @@
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import type { Session } from '@supabase/supabase-js';
+import {
+  AppUser,
+  Customer,
+  DairyProfile,
+  DeliveryAgent,
+  DeliveryOrder,
+  DeliveryStatus,
+  PaymentRecord,
+  Product,
+  Route,
+  ScheduleType,
+  TabId,
+} from '../types';
+import { EMPTY_PROFILE } from '../data/seedData';
+import { getDateISO } from '../utils/format';
+import { supabase } from '../lib/supabase';
+
+interface AppState {
+  profile: DairyProfile;
+  products: Product[];
+  agents: DeliveryAgent[];
+  routes: Route[];
+  users: AppUser[];
+  currentUserId: string;
+  isAuthenticated: boolean;
+  customers: Customer[];
+  orders: DeliveryOrder[];
+  payments: PaymentRecord[];
+  baseMonthBill: number;
+}
+
+interface AppContextValue extends AppState {
+  currentUser: AppUser;
+  authLoading: boolean;
+  session: Session | null;
+  activeTab: TabId;
+  setActiveTab: (tab: TabId) => void;
+  signInWithEmail: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  signUpWithEmail: (
+    fullName: string,
+    email: string,
+    password: string
+  ) => Promise<{ ok: boolean; needsConfirmation?: boolean; error?: string }>;
+  logout: () => Promise<void>;
+  updateOrderStatus: (orderId: string, status: DeliveryStatus, isVacation?: boolean) => void;
+  bulkUpdateOrderStatus: (orderIds: string[], status: DeliveryStatus) => void;
+  updateOrderItem: (orderId: string, productId: string, quantity: number) => void;
+  recordPayment: (customerId: string, amount: number, mode: 'Cash' | 'UPI' | 'Bank', note?: string) => void;
+  addCustomer: (customer: Omit<Customer, 'id'>) => void;
+  updateCustomer: (customer: Customer) => void;
+  addProduct: (product: Omit<Product, 'id'>) => void;
+  updateProduct: (product: Product) => void;
+  addRoute: (route: Omit<Route, 'id'>) => void;
+  addAgent: (agent: Omit<DeliveryAgent, 'id'>) => void;
+  addUser: (user: Omit<AppUser, 'id'>) => void;
+  updateUser: (user: AppUser) => void;
+  switchCurrentUser: (userId: string) => void;
+  updateProfile: (profile: DairyProfile) => void;
+  ensureOrdersForDate: (dateISO: string) => void;
+  quickGlanceFilter: 'due' | 'advance' | null;
+  setQuickGlanceFilter: (f: 'due' | 'advance' | null) => void;
+  dbConnected: boolean;
+}
+
+const STORAGE_KEY = 'bijjam_farms_state_v4';
+
+const defaultState: AppState = {
+  profile: EMPTY_PROFILE,
+  products: [],
+  agents: [],
+  routes: [],
+  users: [],
+  currentUserId: '',
+  isAuthenticated: false,
+  customers: [],
+  orders: [],
+  payments: [],
+  baseMonthBill: 0,
+};
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [state, setState] = useState<AppState>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as AppState;
+        if (parsed && Array.isArray(parsed.customers) && Array.isArray(parsed.orders)) {
+          if (parsed.profile?.farmName === 'Karthikeya Dairy Farm') {
+            parsed.profile = { ...parsed.profile, farmName: 'Bijjam Farms', brandName: 'Bijjam Farms' };
+          }
+          parsed.profile = { ...EMPTY_PROFILE, ...parsed.profile };
+          if (!Array.isArray(parsed.users)) {
+            parsed.users = [];
+          }
+          if (typeof parsed.isAuthenticated !== 'boolean') {
+            parsed.isAuthenticated = false;
+          }
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return defaultState;
+  });
+
+  const [dbConnected, setDbConnected] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState(Boolean(supabase));
+
+  const location = useLocation();
+  const navigate = useNavigate();
+  const validTabs: TabId[] = ['home', 'deliveries', 'bills', 'customers', 'admin'];
+  const pathSeg = location.pathname.split('/')[2] as TabId | undefined;
+  const activeTab: TabId = pathSeg && validTabs.includes(pathSeg) ? pathSeg : 'home';
+  const setActiveTab = (tab: TabId) => {
+    navigate(`/app/${tab}`);
+  };
+  const [quickGlanceFilter, setQuickGlanceFilter] = useState<'due' | 'advance' | null>(null);
+
+  // Listen to Supabase Auth session changes
+  useEffect(() => {
+    if (!supabase) {
+      setAuthLoading(false);
+      return;
+    }
+
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setState((prev) => ({
+        ...prev,
+        isAuthenticated: Boolean(data.session),
+      }));
+      setAuthLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setState((prev) => ({
+        ...prev,
+        isAuthenticated: Boolean(nextSession),
+      }));
+      setAuthLoading(false);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  // Hydrate from Supabase when authenticated (and seed if fresh)
+  useEffect(() => {
+    if (!supabase || !session) return;
+    let cancelled = false;
+
+    async function loadFromSupabase() {
+      if (!supabase) return;
+      const { data: profRows, error: profErr } = await supabase
+        .from('dairy_profile')
+        .select('*')
+        .limit(1);
+
+      if (profErr) {
+        console.warn('Supabase load error:', profErr.message);
+        return;
+      }
+
+      const [usersRes, prodRes, agentRes, routeRes, custRes, ordRes, payRes] =
+        await Promise.all([
+          supabase.from('app_users').select('*'),
+          supabase.from('products').select('*'),
+          supabase.from('delivery_agents').select('*'),
+          supabase.from('routes').select('*'),
+          supabase.from('customers').select('*'),
+          supabase.from('delivery_orders').select('*'),
+          supabase.from('payments').select('*').order('created_at', { ascending: false }),
+        ]);
+
+      if (cancelled) return;
+
+      const p = profRows?.[0];
+      setState((prev) => ({
+        ...prev,
+        profile: p
+          ? {
+              farmName: p.farm_name,
+              brandName: p.brand_name,
+              registeredEntityName: p.registered_entity_name || '',
+              gstNumber: p.gst_number || '',
+              ownerName: p.owner_name,
+              phone: p.phone,
+              address: p.address,
+              logoUrl: p.logo_url || '/bijjam-farms-logo.jpg',
+            }
+          : prev.profile,
+        baseMonthBill: p ? Number(p.base_month_bill ?? 0) : 0,
+        users:
+          usersRes.data?.map((u) => ({
+            id: u.id,
+            name: u.name,
+            phone: u.phone,
+            role: u.role,
+            active: u.active,
+          })) || prev.users,
+        products:
+          prodRes.data?.map((pr) => ({
+            id: pr.id,
+            name: pr.name,
+            unit: pr.unit,
+            price: Number(pr.price),
+            active: pr.active,
+          })) || prev.products,
+        agents:
+          agentRes.data?.map((a) => ({
+            id: a.id,
+            name: a.name,
+            phone: a.phone,
+            active: a.active,
+          })) || prev.agents,
+        routes:
+          routeRes.data?.map((r) => ({
+            id: r.id,
+            name: r.name,
+            schedule: r.schedule,
+            agentId: r.agent_id,
+          })) || prev.routes,
+        customers:
+          custRes.data?.map((c) => ({
+            id: c.id,
+            name: c.name,
+            phone: c.phone,
+            address: c.address,
+            routeId: c.route_id,
+            schedule: c.schedule,
+            productId: c.product_id,
+            quantity: Number(c.quantity),
+            dueAmount: Number(c.due_amount),
+            advanceAmount: Number(c.advance_amount),
+            isOnVacation: c.is_on_vacation,
+            active: c.active,
+          })) || prev.customers,
+        orders:
+          ordRes.data?.map((o) => ({
+            id: o.id,
+            date: o.order_date,
+            customerId: o.customer_id,
+            customerName: o.customer_name,
+            productId: o.product_id,
+            productName: o.product_name,
+            productUnit: o.product_unit,
+            quantity: Number(o.quantity),
+            unitPrice: Number(o.unit_price),
+            schedule: o.schedule,
+            routeId: o.route_id,
+            routeName: o.route_name,
+            agentId: o.agent_id,
+            agentName: o.agent_name,
+            status: o.status,
+            isVacationCancel: o.is_vacation_cancel,
+          })) || prev.orders,
+        payments:
+          payRes.data?.map((py) => ({
+            id: py.id,
+            customerId: py.customer_id,
+            customerName: py.customer_name,
+            amount: Number(py.amount),
+            date: py.payment_date,
+            mode: py.mode,
+            note: py.note || undefined,
+          })) || prev.payments,
+      }));
+      setDbConnected(true);
+    }
+
+    loadFromSupabase();
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
+
+  useEffect(() => {
+    const todayISO = getDateISO(0);
+    const hasActiveSubscribers = state.customers.some((c) => c.active && !c.isOnVacation);
+    if (hasActiveSubscribers && !state.orders.some((o) => o.date === todayISO)) {
+      ensureOrdersForDate(todayISO);
+    }
+  }, [state.orders, state.customers]);
+
+  useEffect(() => {
+    if (state.profile.farmName === 'Karthikeya Dairy Farm') {
+      setState((prev) => ({
+        ...prev,
+        profile: { ...prev.profile, farmName: 'Bijjam Farms', brandName: 'Bijjam Farms' },
+      }));
+      return;
+    }
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // ignore quota errors
+    }
+  }, [state]);
+
+  const updateOrderStatus = (
+    orderId: string,
+    status: DeliveryStatus,
+    isVacation = false
+  ) => {
+    const isVac = status === 'Customer Cancelled' ? isVacation : false;
+    setState((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) =>
+        o.id === orderId ? { ...o, status, isVacationCancel: isVac } : o
+      ),
+    }));
+    supabase
+      ?.from('delivery_orders')
+      .update({ status, is_vacation_cancel: isVac })
+      .eq('id', orderId)
+      .then(() => {});
+  };
+
+  const bulkUpdateOrderStatus = (orderIds: string[], status: DeliveryStatus) => {
+    const idSet = new Set(orderIds);
+    setState((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) =>
+        idSet.has(o.id) ? { ...o, status, isVacationCancel: false } : o
+      ),
+    }));
+    supabase
+      ?.from('delivery_orders')
+      .update({ status, is_vacation_cancel: false })
+      .in('id', orderIds)
+      .then(() => {});
+  };
+
+  const updateOrderItem = (orderId: string, productId: string, quantity: number) => {
+    const prod = state.products.find((p) => p.id === productId);
+    if (!prod) return;
+    const qty = Math.max(1, quantity);
+    setState((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              productId: prod.id,
+              productName: prod.name,
+              productUnit: prod.unit,
+              unitPrice: prod.price,
+              quantity: qty,
+            }
+          : o
+      ),
+    }));
+    supabase
+      ?.from('delivery_orders')
+      .update({
+        product_id: prod.id,
+        product_name: prod.name,
+        product_unit: prod.unit,
+        unit_price: prod.price,
+        quantity: qty,
+      })
+      .eq('id', orderId)
+      .then(() => {});
+  };
+
+  const recordPayment = (
+    customerId: string,
+    amount: number,
+    mode: 'Cash' | 'UPI' | 'Bank',
+    note?: string
+  ) => {
+    if (amount <= 0) return;
+    const customer = state.customers.find((c) => c.id === customerId);
+    if (!customer) return;
+
+    let newDue = customer.dueAmount - amount;
+    let newAdvance = customer.advanceAmount;
+    if (newDue < 0) {
+      newAdvance += Math.abs(newDue);
+      newDue = 0;
+    }
+
+    const payment: PaymentRecord = {
+      id: `pay-${Date.now()}`,
+      customerId,
+      customerName: customer.name,
+      amount,
+      date: getDateISO(0),
+      mode,
+      note,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      customers: prev.customers.map((c) =>
+        c.id === customerId ? { ...c, dueAmount: newDue, advanceAmount: newAdvance } : c
+      ),
+      payments: [payment, ...prev.payments],
+    }));
+
+    supabase
+      ?.from('customers')
+      .update({ due_amount: newDue, advance_amount: newAdvance })
+      .eq('id', customerId)
+      .then(() => {});
+    supabase
+      ?.from('payments')
+      .insert({
+        id: payment.id,
+        customer_id: payment.customerId,
+        customer_name: payment.customerName,
+        amount: payment.amount,
+        payment_date: payment.date,
+        mode: payment.mode,
+        note: payment.note || null,
+      })
+      .then(() => {});
+  };
+
+  const addCustomer = (cust: Omit<Customer, 'id'>) => {
+    const newId = `c-${Date.now()}`;
+    const newCust: Customer = { ...cust, id: newId };
+    const prod = state.products.find((p) => p.id === cust.productId);
+    const route = state.routes.find((r) => r.id === cust.routeId);
+    const agent = state.agents.find((a) => a.id === route?.agentId);
+    const today = getDateISO(0);
+
+    const newOrder: DeliveryOrder | null =
+      !cust.isOnVacation && cust.active && prod && route && agent
+        ? {
+            id: `ord-${today}-${newId}`,
+            date: today,
+            customerId: newId,
+            customerName: cust.name,
+            productId: prod.id,
+            productName: prod.name,
+            productUnit: prod.unit,
+            quantity: cust.quantity,
+            unitPrice: prod.price,
+            schedule: cust.schedule,
+            routeId: route.id,
+            routeName: route.name,
+            agentId: agent.id,
+            agentName: agent.name,
+            status: 'Pending',
+          }
+        : null;
+
+    setState((prev) => ({
+      ...prev,
+      customers: [newCust, ...prev.customers],
+      orders: newOrder ? [newOrder, ...prev.orders] : prev.orders,
+    }));
+
+    supabase
+      ?.from('customers')
+      .insert({
+        id: newCust.id,
+        name: newCust.name,
+        phone: newCust.phone,
+        address: newCust.address,
+        route_id: newCust.routeId,
+        schedule: newCust.schedule,
+        product_id: newCust.productId,
+        quantity: newCust.quantity,
+        due_amount: newCust.dueAmount,
+        advance_amount: newCust.advanceAmount,
+        is_on_vacation: newCust.isOnVacation,
+        active: newCust.active,
+      })
+      .then(() => {
+        if (newOrder) {
+          supabase?.from('delivery_orders').insert({
+            id: newOrder.id,
+            order_date: newOrder.date,
+            customer_id: newOrder.customerId,
+            customer_name: newOrder.customerName,
+            product_id: newOrder.productId,
+            product_name: newOrder.productName,
+            product_unit: newOrder.productUnit,
+            quantity: newOrder.quantity,
+            unit_price: newOrder.unitPrice,
+            schedule: newOrder.schedule,
+            route_id: newOrder.routeId,
+            route_name: newOrder.routeName,
+            agent_id: newOrder.agentId,
+            agent_name: newOrder.agentName,
+            status: newOrder.status,
+            is_vacation_cancel: false,
+          });
+        }
+      });
+  };
+
+  const updateCustomer = (updated: Customer) => {
+    setState((prev) => ({
+      ...prev,
+      customers: prev.customers.map((c) => (c.id === updated.id ? updated : c)),
+    }));
+    supabase
+      ?.from('customers')
+      .update({
+        name: updated.name,
+        phone: updated.phone,
+        address: updated.address,
+        route_id: updated.routeId,
+        schedule: updated.schedule,
+        product_id: updated.productId,
+        quantity: updated.quantity,
+        due_amount: updated.dueAmount,
+        advance_amount: updated.advanceAmount,
+        is_on_vacation: updated.isOnVacation,
+        active: updated.active,
+      })
+      .eq('id', updated.id)
+      .then(() => {});
+  };
+
+  const addProduct = (product: Omit<Product, 'id'>) => {
+    const newProd: Product = { ...product, id: `p-${Date.now()}` };
+    setState((prev) => ({ ...prev, products: [...prev.products, newProd] }));
+    supabase?.from('products').insert(newProd).then(() => {});
+  };
+
+  const updateProduct = (product: Product) => {
+    setState((prev) => ({
+      ...prev,
+      products: prev.products.map((p) => (p.id === product.id ? product : p)),
+    }));
+    supabase?.from('products').update(product).eq('id', product.id).then(() => {});
+  };
+
+  const addRoute = (route: Omit<Route, 'id'>) => {
+    const newRoute: Route = { ...route, id: `r-${Date.now()}` };
+    setState((prev) => ({ ...prev, routes: [...prev.routes, newRoute] }));
+    supabase
+      ?.from('routes')
+      .insert({
+        id: newRoute.id,
+        name: newRoute.name,
+        schedule: newRoute.schedule,
+        agent_id: newRoute.agentId,
+      })
+      .then(() => {});
+  };
+
+  const addAgent = (agent: Omit<DeliveryAgent, 'id'>) => {
+    const newAgent: DeliveryAgent = { ...agent, id: `a-${Date.now()}` };
+    setState((prev) => ({ ...prev, agents: [...prev.agents, newAgent] }));
+    supabase?.from('delivery_agents').insert(newAgent).then(() => {});
+  };
+
+  const addUser = (user: Omit<AppUser, 'id'>) => {
+    const newUser: AppUser = { ...user, id: `u-${Date.now()}` };
+    setState((prev) => ({ ...prev, users: [...prev.users, newUser] }));
+    supabase?.from('app_users').insert({ ...newUser, pin: '1234' }).then(() => {});
+  };
+
+  const updateUser = (user: AppUser) => {
+    setState((prev) => ({
+      ...prev,
+      users: prev.users.map((u) => (u.id === user.id ? user : u)),
+    }));
+    supabase
+      ?.from('app_users')
+      .update({ name: user.name, phone: user.phone, role: user.role, active: user.active })
+      .eq('id', user.id)
+      .then(() => {});
+  };
+
+  const switchCurrentUser = (userId: string) => {
+    setState((prev) => ({ ...prev, currentUserId: userId }));
+  };
+
+  const signInWithEmail = async (
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!supabase) return { ok: false, error: 'Supabase is not configured.' };
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    if (error) return { ok: false, error: error.message };
+    setSession(data.session);
+    setState((prev) => ({ ...prev, isAuthenticated: true }));
+    return { ok: true };
+  };
+
+  const signUpWithEmail = async (
+    fullName: string,
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; needsConfirmation?: boolean; error?: string }> => {
+    if (!supabase) return { ok: false, error: 'Supabase is not configured.' };
+    const { data, error } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+      options: {
+        data: { full_name: fullName.trim() },
+      },
+    });
+    if (error) return { ok: false, error: error.message };
+    if (!data.session) {
+      return { ok: true, needsConfirmation: true };
+    }
+    setSession(data.session);
+    setState((prev) => ({ ...prev, isAuthenticated: true }));
+    return { ok: true };
+  };
+
+  const logout = async () => {
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    setSession(null);
+    setState((prev) => ({ ...prev, isAuthenticated: false }));
+  };
+
+  const authDisplayName =
+    (session?.user?.user_metadata?.full_name as string | undefined) ||
+    session?.user?.email?.split('@')[0];
+
+  const baseCurrentUser: AppUser = state.users.find((u) => u.id === state.currentUserId) ||
+    state.users[0] || {
+      id: session?.user?.id || 'owner',
+      name: state.profile.ownerName || 'Owner',
+      phone: state.profile.phone || '',
+      role: 'Owner',
+      active: true,
+    };
+
+  const currentUser: AppUser = authDisplayName
+    ? { ...baseCurrentUser, name: authDisplayName }
+    : baseCurrentUser;
+
+  const updateProfile = (profile: DairyProfile) => {
+    setState((prev) => ({ ...prev, profile }));
+    supabase
+      ?.from('dairy_profile')
+      .upsert({
+        id: 'default',
+        farm_name: profile.farmName,
+        brand_name: profile.brandName,
+        registered_entity_name: profile.registeredEntityName,
+        gst_number: profile.gstNumber,
+        owner_name: profile.ownerName,
+        phone: profile.phone,
+        address: profile.address,
+        logo_url: profile.logoUrl || '/bijjam-farms-logo.jpg',
+      })
+      .then(() => {});
+  };
+
+  const ensureOrdersForDate = (dateISO: string) => {
+    setState((prev) => {
+      const exists = prev.orders.some((o) => o.date === dateISO);
+      if (exists) return prev;
+      const generated: DeliveryOrder[] = prev.customers
+        .filter((c) => c.active && !c.isOnVacation)
+        .map((c) => {
+          const prod = prev.products.find((p) => p.id === c.productId) || prev.products[0];
+          const route = prev.routes.find((r) => r.id === c.routeId) || prev.routes[0];
+          const agent = prev.agents.find((a) => a.id === route.agentId) || prev.agents[0];
+          return {
+            id: `ord-${dateISO}-${c.id}`,
+            date: dateISO,
+            customerId: c.id,
+            customerName: c.name,
+            productId: prod.id,
+            productName: prod.name,
+            productUnit: prod.unit,
+            quantity: c.quantity,
+            unitPrice: prod.price,
+            schedule: c.schedule as ScheduleType,
+            routeId: route.id,
+            routeName: route.name,
+            agentId: agent.id,
+            agentName: agent.name,
+            status: 'Pending',
+          };
+        });
+
+      if (generated.length === 0) return prev;
+
+      if (supabase) {
+        supabase.from('delivery_orders').upsert(
+          generated.map((o) => ({
+            id: o.id,
+            order_date: o.date,
+            customer_id: o.customerId,
+            customer_name: o.customerName,
+            product_id: o.productId,
+            product_name: o.productName,
+            product_unit: o.productUnit,
+            quantity: o.quantity,
+            unit_price: o.unitPrice,
+            schedule: o.schedule,
+            route_id: o.routeId,
+            route_name: o.routeName,
+            agent_id: o.agentId,
+            agent_name: o.agentName,
+            status: o.status,
+            is_vacation_cancel: false,
+          }))
+        );
+      }
+
+      return { ...prev, orders: [...prev.orders, ...generated] };
+    });
+  };
+
+  return (
+    <AppContext.Provider
+      value={{
+        ...state,
+        currentUser,
+        authLoading,
+        session,
+        activeTab,
+        setActiveTab,
+        signInWithEmail,
+        signUpWithEmail,
+        logout,
+        updateOrderStatus,
+        bulkUpdateOrderStatus,
+        updateOrderItem,
+        recordPayment,
+        addCustomer,
+        updateCustomer,
+        addProduct,
+        updateProduct,
+        addRoute,
+        addAgent,
+        addUser,
+        updateUser,
+        switchCurrentUser,
+        updateProfile,
+        ensureOrdersForDate,
+        quickGlanceFilter,
+        setQuickGlanceFilter,
+        dbConnected,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+};
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}
