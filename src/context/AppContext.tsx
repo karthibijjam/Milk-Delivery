@@ -16,7 +16,7 @@ import {
 } from '../types';
 import { EMPTY_PROFILE } from '../data/seedData';
 import { getDateISO } from '../utils/format';
-import { supabase } from '../lib/supabase';
+import { supabase, supabaseAdminSignUpClient } from '../lib/supabase';
 
 interface AppState {
   profile: DairyProfile;
@@ -55,8 +55,14 @@ interface AppContextValue extends AppState {
   updateProduct: (product: Product) => void;
   addRoute: (route: Omit<Route, 'id'>) => void;
   addAgent: (agent: Omit<DeliveryAgent, 'id'>) => void;
-  addUser: (user: Omit<AppUser, 'id'>) => void;
+  addUser: (user: Omit<AppUser, 'id'> & { password?: string }) => Promise<{ ok: boolean; error?: string }>;
   updateUser: (user: AppUser) => void;
+  updateOwnProfile: (params: {
+    name: string;
+    phone: string;
+    email: string;
+    newPassword?: string;
+  }) => Promise<{ ok: boolean; error?: string; message?: string }>;
   switchCurrentUser: (userId: string) => void;
   updateProfile: (profile: DairyProfile) => void;
   ensureOrdersForDate: (dateISO: string) => void;
@@ -204,6 +210,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             id: u.id,
             name: u.name,
             phone: u.phone,
+            email: u.email || '',
             role: u.role,
             active: u.active,
           })) || prev.users,
@@ -305,6 +312,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // ignore quota errors
     }
   }, [state]);
+
+  // Keep browser tab title and favicon synced with business profile
+  useEffect(() => {
+    document.title = `${state.profile.farmName || 'Bijjam Farms'} — Natural • Pure • Organic`;
+    const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (iconLink) {
+      iconLink.href = state.profile.logoUrl || '/bijjam-farms-logo.jpg';
+    }
+  }, [state.profile.farmName, state.profile.logoUrl]);
 
   const updateOrderStatus = (
     orderId: string,
@@ -559,10 +575,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     supabase?.from('delivery_agents').insert(newAgent).then(() => {});
   };
 
-  const addUser = (user: Omit<AppUser, 'id'>) => {
-    const newUser: AppUser = { ...user, id: `u-${Date.now()}` };
+  const addUser = async (
+    user: Omit<AppUser, 'id'> & { password?: string }
+  ): Promise<{ ok: boolean; error?: string }> => {
+    let userId = `u-${Date.now()}`;
+    const cleanEmail = user.email.trim();
+    const pwd = user.password?.trim();
+
+    if (supabaseAdminSignUpClient && cleanEmail && pwd) {
+      const { data, error } = await supabaseAdminSignUpClient.auth.signUp({
+        email: cleanEmail,
+        password: pwd,
+        options: {
+          data: {
+            full_name: user.name.trim(),
+            phone: user.phone.trim(),
+            role: user.role,
+          },
+        },
+      });
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+      if (data.user?.id) {
+        userId = data.user.id;
+      }
+    }
+
+    const newUser: AppUser = {
+      id: userId,
+      name: user.name.trim(),
+      phone: user.phone.trim(),
+      email: cleanEmail,
+      role: user.role,
+      active: user.active,
+    };
+
     setState((prev) => ({ ...prev, users: [...prev.users, newUser] }));
-    supabase?.from('app_users').insert({ ...newUser, pin: '1234' }).then(() => {});
+    if (supabase) {
+      const { error: dbErr } = await supabase.from('app_users').upsert({
+        id: newUser.id,
+        name: newUser.name,
+        phone: newUser.phone,
+        email: newUser.email,
+        role: newUser.role,
+        active: newUser.active,
+        pin: '',
+      });
+      if (dbErr) {
+        return { ok: false, error: dbErr.message };
+      }
+    }
+    return { ok: true };
   };
 
   const updateUser = (user: AppUser) => {
@@ -572,9 +636,73 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
     supabase
       ?.from('app_users')
-      .update({ name: user.name, phone: user.phone, role: user.role, active: user.active })
+      .update({
+        name: user.name,
+        phone: user.phone,
+        email: user.email,
+        role: user.role,
+        active: user.active,
+      })
       .eq('id', user.id)
       .then(() => {});
+  };
+
+  const updateOwnProfile = async (params: {
+    name: string;
+    phone: string;
+    email: string;
+    newPassword?: string;
+  }): Promise<{ ok: boolean; error?: string; message?: string }> => {
+    const cleanName = params.name.trim();
+    const cleanPhone = params.phone.trim();
+    const cleanEmail = params.email.trim();
+    const pwd = params.newPassword?.trim();
+
+    if (!cleanName) return { ok: false, error: 'Name is required.' };
+    if (pwd && pwd.length < 6) {
+      return { ok: false, error: 'New password must be at least 6 characters.' };
+    }
+
+    let note = 'Profile updated successfully.';
+    if (supabase && session) {
+      const emailChanged = cleanEmail && cleanEmail !== (session.user.email || '');
+      const updatePayload: {
+        email?: string;
+        password?: string;
+        data: { full_name: string; phone: string };
+      } = {
+        data: { full_name: cleanName, phone: cleanPhone },
+      };
+      if (emailChanged) updatePayload.email = cleanEmail;
+      if (pwd) updatePayload.password = pwd;
+
+      const { error } = await supabase.auth.updateUser(updatePayload);
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+      if (emailChanged) {
+        note = 'Profile updated! Check your new email inbox to confirm the email change.';
+      }
+    }
+
+    const targetId = session?.user?.id || currentUser.id;
+    setState((prev) => ({
+      ...prev,
+      users: prev.users.map((u) =>
+        u.id === targetId
+          ? { ...u, name: cleanName, phone: cleanPhone, email: cleanEmail || u.email }
+          : u
+      ),
+    }));
+
+    if (supabase) {
+      await supabase
+        .from('app_users')
+        .update({ name: cleanName, phone: cleanPhone, email: cleanEmail })
+        .eq('id', targetId);
+    }
+
+    return { ok: true, message: note };
   };
 
   const switchCurrentUser = (userId: string) => {
@@ -643,6 +771,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     id: session?.user?.id || 'owner',
     name: state.profile.ownerName || 'Owner',
     phone: state.profile.phone || '',
+    email: session?.user?.email || '',
     role: authRole || 'Owner',
     active: true,
   };
@@ -650,6 +779,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const currentUser: AppUser = {
     ...baseCurrentUser,
     name: authDisplayName || baseCurrentUser.name,
+    email: session?.user?.email || baseCurrentUser.email || '',
     role: matchedDbUser?.role || authRole || baseCurrentUser.role,
   };
 
@@ -753,6 +883,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addAgent,
         addUser,
         updateUser,
+        updateOwnProfile,
         switchCurrentUser,
         updateProfile,
         ensureOrdersForDate,

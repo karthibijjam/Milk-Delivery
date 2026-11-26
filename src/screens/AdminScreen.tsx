@@ -49,7 +49,7 @@ function resizeImageToDataUrl(file: File, maxSize = 256): Promise<string> {
   });
 }
 
-type AdminSection = 'business' | 'products' | 'routes' | 'users' | 'agents';
+type AdminSection = 'profile' | 'business' | 'products' | 'routes' | 'users' | 'agents';
 
 export const AdminScreen: React.FC = () => {
   const {
@@ -67,6 +67,7 @@ export const AdminScreen: React.FC = () => {
     addAgent,
     addUser,
     updateUser,
+    updateOwnProfile,
     switchCurrentUser,
     logout,
   } = useApp();
@@ -76,7 +77,7 @@ export const AdminScreen: React.FC = () => {
   const navigate = useNavigate();
   const { section } = useParams<{ section?: string }>();
   const activeSection = (
-    ['business', 'products', 'routes', 'users', 'agents'].includes(section || '')
+    ['profile', 'business', 'products', 'routes', 'users', 'agents'].includes(section || '')
       ? section
       : null
   ) as AdminSection | null;
@@ -114,7 +115,19 @@ export const AdminScreen: React.FC = () => {
   const [editingUser, setEditingUser] = useState<AppUser | null>(null);
   const [userName, setUserName] = useState('');
   const [userPhone, setUserPhone] = useState('');
+  const [userEmail, setUserEmail] = useState('');
+  const [userPassword, setUserPassword] = useState('');
   const [userRole, setUserRole] = useState<UserRole>('Manager');
+  const [userError, setUserError] = useState('');
+  const [userSaving, setUserSaving] = useState(false);
+
+  // Own profile state (/app/admin/profile)
+  const [profName, setProfName] = useState(currentUser.name);
+  const [profPhone, setProfPhone] = useState(currentUser.phone);
+  const [profEmail, setProfEmail] = useState(currentUser.email || session?.user?.email || '');
+  const [profPassword, setProfPassword] = useState('');
+  const [profSaving, setProfSaving] = useState(false);
+  const [profMsg, setProfMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const handleSaveFarm = (e: React.FormEvent) => {
     e.preventDefault();
@@ -184,7 +197,10 @@ export const AdminScreen: React.FC = () => {
     setEditingUser(null);
     setUserName('');
     setUserPhone('');
+    setUserEmail('');
+    setUserPassword('');
     setUserRole('Manager');
+    setUserError('');
     setShowUserModal(true);
   };
 
@@ -192,32 +208,68 @@ export const AdminScreen: React.FC = () => {
     setEditingUser(u);
     setUserName(u.name);
     setUserPhone(u.phone);
+    setUserEmail(u.email || '');
+    setUserPassword('');
     setUserRole(u.role);
+    setUserError('');
     setShowUserModal(true);
   };
 
-  const handleSaveUser = (e: React.FormEvent) => {
+  const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!userName.trim()) return;
+    setUserError('');
+    setUserSaving(true);
+
     if (editingUser) {
       updateUser({
         ...editingUser,
         name: userName.trim(),
         phone: userPhone.trim() || editingUser.phone,
+        email: userEmail.trim() || editingUser.email,
         role: userRole,
       });
+      setUserSaving(false);
+      setShowUserModal(false);
     } else {
-      addUser({
+      const res = await addUser({
         name: userName.trim(),
         phone: userPhone.trim(),
+        email: userEmail.trim(),
+        password: userPassword,
         role: userRole,
         active: true,
       });
+      setUserSaving(false);
+      if (!res.ok) {
+        setUserError(res.error || 'Unable to create user');
+        return;
+      }
+      setShowUserModal(false);
     }
-    setShowUserModal(false);
+  };
+
+  const handleSaveOwnProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfMsg(null);
+    setProfSaving(true);
+    const res = await updateOwnProfile({
+      name: profName,
+      phone: profPhone,
+      email: profEmail,
+      newPassword: profPassword || undefined,
+    });
+    setProfSaving(false);
+    if (!res.ok) {
+      setProfMsg({ type: 'err', text: res.error || 'Failed to update profile' });
+      return;
+    }
+    setProfPassword('');
+    setProfMsg({ type: 'ok', text: res.message || 'Profile updated.' });
   };
 
   const SECTION_TITLES: Record<AdminSection, string> = {
+    profile: 'My Profile',
     business: 'Business Details',
     products: 'Products & Rates',
     routes: 'Routes',
@@ -261,28 +313,42 @@ export const AdminScreen: React.FC = () => {
       {/* Main Admin Hub (Collapsed Cards) */}
       {!activeSection && (
         <div className="px-4 space-y-3 mt-2">
-          {/* Current Logged-in User Card */}
-          <div className="bg-gradient-to-r from-[#14532D] to-[#15803D] rounded-2xl p-4 text-white shadow-sm flex items-center justify-between gap-3">
+          {/* Current Logged-in User Card (Clickable -> opens My Profile) */}
+          <button
+            type="button"
+            onClick={() => {
+              setProfName(currentUser.name);
+              setProfPhone(currentUser.phone);
+              setProfEmail(currentUser.email || session?.user?.email || '');
+              setProfPassword('');
+              setProfMsg(null);
+              navigate('/app/admin/profile');
+            }}
+            className="w-full bg-gradient-to-r from-[#14532D] to-[#15803D] rounded-2xl p-4 text-white shadow-sm flex items-center justify-between gap-3 text-left hover:opacity-95 transition-opacity cursor-pointer"
+          >
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-11 h-11 rounded-full bg-white/15 border border-white/25 flex items-center justify-center font-bold text-[17px] shrink-0">
                 {currentUser.name.charAt(0).toUpperCase()}
               </div>
               <div className="min-w-0">
                 <p className="text-[11px] uppercase tracking-wider text-emerald-200 font-semibold">
-                  Logged In User
+                  Logged In User • Tap to Edit
                 </p>
                 <p className="text-[16px] font-bold truncate leading-tight">
                   {currentUser.name}
                 </p>
                 <p className="text-[12px] text-emerald-100/90 truncate mt-0.5">
-                  {session?.user?.email || currentUser.phone}
+                  {session?.user?.email || currentUser.email || currentUser.phone}
                 </p>
               </div>
             </div>
-            <span className="text-[11.5px] font-semibold px-3 py-1 rounded-full bg-white/15 border border-white/25 text-white shrink-0">
-              {currentUser.role}
-            </span>
-          </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[11.5px] font-semibold px-3 py-1 rounded-full bg-white/15 border border-white/25 text-white">
+                {currentUser.role}
+              </span>
+              <ChevronRight className="w-4.5 h-4.5 text-emerald-100" />
+            </div>
+          </button>
 
           {[
             {
@@ -371,6 +437,104 @@ export const AdminScreen: React.FC = () => {
               <span>Logout</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Sub-page: My Profile */}
+      {activeSection === 'profile' && (
+        <div className="px-4 mt-2">
+          <form
+            onSubmit={handleSaveOwnProfile}
+            className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.02)]"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-full bg-emerald-50 text-[#15803D] font-bold text-[17px] flex items-center justify-center">
+                  {currentUser.name.charAt(0).toUpperCase()}
+                </div>
+                <div>
+                  <p className="text-[15px] font-bold text-slate-900">{currentUser.name}</p>
+                  <p className="text-[12px] text-slate-400">Access Role</p>
+                </div>
+              </div>
+              <span className="text-[12px] font-semibold px-3 py-1 rounded-full bg-emerald-50 text-[#15803D] border border-emerald-200">
+                {currentUser.role}
+              </span>
+            </div>
+
+            {profMsg && (
+              <div
+                className={`p-3 rounded-xl text-[12.5px] font-semibold border ${
+                  profMsg.type === 'ok'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'bg-rose-50 border-rose-200 text-rose-600'
+                }`}
+              >
+                {profMsg.text}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                Name
+              </label>
+              <input
+                type="text"
+                required
+                value={profName}
+                onChange={(e) => setProfName(e.target.value)}
+                className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#15803D]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                Mobile Number
+              </label>
+              <input
+                type="tel"
+                value={profPhone}
+                onChange={(e) => setProfPhone(e.target.value)}
+                placeholder="10-digit mobile number"
+                className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#15803D]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                Email ID
+              </label>
+              <input
+                type="email"
+                required
+                value={profEmail}
+                onChange={(e) => setProfEmail(e.target.value)}
+                className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#15803D]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                Change Password (leave blank to keep current)
+              </label>
+              <input
+                type="password"
+                minLength={6}
+                value={profPassword}
+                onChange={(e) => setProfPassword(e.target.value)}
+                placeholder="New password (min 6 characters)"
+                className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#15803D]"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={profSaving}
+              className="w-full py-3 rounded-full bg-[#16A34A] hover:bg-emerald-700 disabled:opacity-60 text-white text-[14.5px] font-semibold cursor-pointer"
+            >
+              {profSaving ? 'Saving…' : 'Save Profile'}
+            </button>
+          </form>
         </div>
       )}
 
@@ -789,6 +953,11 @@ export const AdminScreen: React.FC = () => {
               </button>
             </div>
             <div className="space-y-3">
+              {userError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[12px] font-semibold text-rose-600">
+                  {userError}
+                </div>
+              )}
               <div>
                 <label className="block text-[12px] font-semibold text-slate-500 mb-1">
                   Full Name *
@@ -798,16 +967,17 @@ export const AdminScreen: React.FC = () => {
                   required
                   value={userName}
                   onChange={(e) => setUserName(e.target.value)}
-                  placeholder="e.g. Karthik Reddy"
+                  placeholder="Enter full name"
                   className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#15803D]"
                 />
               </div>
               <div>
                 <label className="block text-[12px] font-semibold text-slate-500 mb-1">
-                  Phone Number
+                  Mobile Number *
                 </label>
                 <input
                   type="tel"
+                  required
                   value={userPhone}
                   onChange={(e) => setUserPhone(e.target.value)}
                   placeholder="Mobile number"
@@ -815,8 +985,37 @@ export const AdminScreen: React.FC = () => {
                 />
               </div>
               <div>
+                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                  Email ID *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={userEmail}
+                  onChange={(e) => setUserEmail(e.target.value)}
+                  placeholder="user@bijjamfarms.com"
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#15803D]"
+                />
+              </div>
+              {!editingUser && (
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Password *
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={userPassword}
+                    onChange={(e) => setUserPassword(e.target.value)}
+                    placeholder="Minimum 6 characters"
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#15803D]"
+                  />
+                </div>
+              )}
+              <div>
                 <label className="block text-[12px] font-semibold text-slate-500 mb-1.5">
-                  Role
+                  Role / Access
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   {(['Owner', 'Admin', 'Manager', 'Delivery Agent'] as const).map((r) => (
@@ -837,9 +1036,10 @@ export const AdminScreen: React.FC = () => {
               </div>
               <button
                 type="submit"
-                className="w-full py-3 rounded-full bg-[#16A34A] text-white text-[14.5px] font-semibold hover:bg-emerald-700 cursor-pointer mt-2"
+                disabled={userSaving}
+                className="w-full py-3 rounded-full bg-[#16A34A] text-white text-[14.5px] font-semibold hover:bg-emerald-700 disabled:opacity-60 cursor-pointer mt-2"
               >
-                {editingUser ? 'Save User' : 'Add User'}
+                {userSaving ? 'Creating Account…' : editingUser ? 'Save User' : 'Add User'}
               </button>
             </div>
           </form>

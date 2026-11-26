@@ -8,3 +8,15 @@ export const isSupabaseConfigured = Boolean(supabaseUrl && supabasePublishableKe
 export const supabase = isSupabaseConfigured
   ? createClient(supabaseUrl, supabasePublishableKey)
   : null;
+
+// Non-persisting client used by Admin/Owner when creating new user accounts
+// so the current Owner session is not overwritten.
+export const supabaseAdminSignUpClient = isSupabaseConfigured
+  ? createClient(supabaseUrl, supabasePublishableKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    })
+  : null;
