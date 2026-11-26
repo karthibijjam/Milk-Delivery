@@ -630,18 +630,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (session?.user?.user_metadata?.full_name as string | undefined) ||
     session?.user?.email?.split('@')[0];
 
-  const baseCurrentUser: AppUser = state.users.find((u) => u.id === state.currentUserId) ||
-    state.users[0] || {
-      id: session?.user?.id || 'owner',
-      name: state.profile.ownerName || 'Owner',
-      phone: state.profile.phone || '',
-      role: 'Owner',
-      active: true,
-    };
+  const authRole =
+    (session?.user?.app_metadata?.app_role as AppUser['role'] | undefined) ||
+    (session?.user?.user_metadata?.role as AppUser['role'] | undefined);
 
-  const currentUser: AppUser = authDisplayName
-    ? { ...baseCurrentUser, name: authDisplayName }
-    : baseCurrentUser;
+  const matchedDbUser =
+    (session?.user?.id ? state.users.find((u) => u.id === session.user.id) : undefined) ||
+    state.users.find((u) => u.id === state.currentUserId) ||
+    state.users[0];
+
+  const baseCurrentUser: AppUser = matchedDbUser || {
+    id: session?.user?.id || 'owner',
+    name: state.profile.ownerName || 'Owner',
+    phone: state.profile.phone || '',
+    role: authRole || 'Owner',
+    active: true,
+  };
+
+  const currentUser: AppUser = {
+    ...baseCurrentUser,
+    name: authDisplayName || baseCurrentUser.name,
+    role: matchedDbUser?.role || authRole || baseCurrentUser.role,
+  };
 
   const updateProfile = (profile: DairyProfile) => {
     setState((prev) => ({ ...prev, profile }));

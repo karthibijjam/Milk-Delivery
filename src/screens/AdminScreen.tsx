@@ -59,6 +59,7 @@ export const AdminScreen: React.FC = () => {
     agents,
     users,
     currentUser,
+    session,
     updateProfile,
     addProduct,
     updateProduct,
@@ -69,6 +70,8 @@ export const AdminScreen: React.FC = () => {
     switchCurrentUser,
     logout,
   } = useApp();
+
+  const isOwner = currentUser.role === 'Owner';
 
   const navigate = useNavigate();
   const { section } = useParams<{ section?: string }>();
@@ -258,11 +261,36 @@ export const AdminScreen: React.FC = () => {
       {/* Main Admin Hub (Collapsed Cards) */}
       {!activeSection && (
         <div className="px-4 space-y-3 mt-2">
+          {/* Current Logged-in User Card */}
+          <div className="bg-gradient-to-r from-[#14532D] to-[#15803D] rounded-2xl p-4 text-white shadow-sm flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-full bg-white/15 border border-white/25 flex items-center justify-center font-bold text-[17px] shrink-0">
+                {currentUser.name.charAt(0).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] uppercase tracking-wider text-emerald-200 font-semibold">
+                  Logged In User
+                </p>
+                <p className="text-[16px] font-bold truncate leading-tight">
+                  {currentUser.name}
+                </p>
+                <p className="text-[12px] text-emerald-100/90 truncate mt-0.5">
+                  {session?.user?.email || currentUser.phone}
+                </p>
+              </div>
+            </div>
+            <span className="text-[11.5px] font-semibold px-3 py-1 rounded-full bg-white/15 border border-white/25 text-white shrink-0">
+              {currentUser.role}
+            </span>
+          </div>
+
           {[
             {
               id: 'business' as const,
               title: 'Business Details',
-              subtitle: `${profile.farmName} • GST: ${profile.gstNumber || 'Not set'}`,
+              subtitle: isOwner
+                ? `${profile.farmName}${profile.gstNumber ? ` • GST: ${profile.gstNumber}` : ''}`
+                : profile.farmName,
               icon: Building2,
             },
             {
@@ -357,54 +385,64 @@ export const AdminScreen: React.FC = () => {
                   <h2 className="text-[16px] font-bold text-slate-900 truncate">
                     {profile.farmName}
                   </h2>
-                  <p className="text-[12px] text-slate-400 truncate">
-                    {profile.ownerName} • {profile.phone}
+                  {isOwner && (
+                    <p className="text-[12px] text-slate-400 truncate">
+                      {profile.ownerName} {profile.phone ? `• ${profile.phone}` : ''}
+                    </p>
+                  )}
+                </div>
+              </div>
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFarmName(profile.farmName);
+                    setRegisteredEntityName(profile.registeredEntityName);
+                    setGstNumber(profile.gstNumber);
+                    setAddress(profile.address);
+                    setOwnerName(profile.ownerName);
+                    setLogoUrl(profile.logoUrl || '/bijjam-farms-logo.jpg');
+                    setEditingFarm(true);
+                  }}
+                  className="text-[13px] font-semibold text-[#15803D] hover:underline cursor-pointer shrink-0"
+                >
+                  Edit
+                </button>
+              )}
+            </div>
+
+            {isOwner ? (
+              <div className="space-y-3 pt-3 border-t border-slate-100 text-[13px]">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Registered Entity Name
+                  </p>
+                  <p className="text-slate-800 font-medium mt-0.5">
+                    {profile.registeredEntityName || 'Not set'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    GST Number
+                  </p>
+                  <p className="text-slate-800 font-semibold mt-0.5">
+                    {profile.gstNumber || 'Not set'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Company Address
+                  </p>
+                  <p className="text-slate-800 font-medium mt-0.5">
+                    {profile.address || 'Not set'}
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setFarmName(profile.farmName);
-                  setRegisteredEntityName(profile.registeredEntityName);
-                  setGstNumber(profile.gstNumber);
-                  setAddress(profile.address);
-                  setOwnerName(profile.ownerName);
-                  setLogoUrl(profile.logoUrl || '/bijjam-farms-logo.jpg');
-                  setEditingFarm(true);
-                }}
-                className="text-[13px] font-semibold text-[#15803D] hover:underline cursor-pointer shrink-0"
-              >
-                Edit
-              </button>
-            </div>
-
-            <div className="space-y-3 pt-3 border-t border-slate-100 text-[13px]">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Registered Entity Name
-                </p>
-                <p className="text-slate-800 font-medium mt-0.5">
-                  {profile.registeredEntityName || 'Not set'}
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  GST Number
-                </p>
-                <p className="text-slate-800 font-semibold mt-0.5">
-                  {profile.gstNumber || 'Not set'}
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Company Address
-                </p>
-                <p className="text-slate-800 font-medium mt-0.5">
-                  {profile.address || 'Not set'}
-                </p>
-              </div>
-            </div>
+            ) : (
+              <p className="text-[12px] text-slate-400 pt-2 border-t border-slate-100">
+                Organization view only. Contact the Owner to update business details.
+              </p>
+            )}
           </section>
         </div>
       )}
