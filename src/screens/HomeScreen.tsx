@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Bell,
   ChevronDown,
@@ -30,6 +31,7 @@ export const HomeScreen: React.FC = () => {
     ensureOrdersForDate,
   } = useApp();
 
+  const navigate = useNavigate();
   const [paymentScope, setPaymentScope] = useState<'All' | ScheduleType>('All');
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthISO);
   const [dateOffset, setDateOffset] = useState(0);
@@ -288,7 +290,7 @@ export const HomeScreen: React.FC = () => {
               type="button"
               onClick={() => {
                 setQuickGlanceFilter('due');
-                setActiveTab('customers');
+                navigate('/app/admin/customers');
               }}
               className="text-left bg-white rounded-2xl border border-rose-200/80 p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.02)] hover:border-rose-300 transition-colors cursor-pointer"
             >
@@ -308,7 +310,7 @@ export const HomeScreen: React.FC = () => {
               type="button"
               onClick={() => {
                 setQuickGlanceFilter('advance');
-                setActiveTab('customers');
+                navigate('/app/admin/customers');
               }}
               className="text-left bg-white rounded-2xl border border-emerald-200/80 p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.02)] hover:border-emerald-300 transition-colors cursor-pointer"
             >

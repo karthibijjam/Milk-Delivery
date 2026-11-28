@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   MapPin,
   Moon,
   PauseCircle,
@@ -16,7 +17,9 @@ import { formatINR } from '../utils/format';
 
 type CustFilter = 'all' | 'Morning' | 'Evening' | 'due' | 'advance' | 'vacation';
 
-export const CustomersScreen: React.FC = () => {
+export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
+  isAdminSubpage = false,
+}) => {
   const {
     customers,
     products,
@@ -30,6 +33,7 @@ export const CustomersScreen: React.FC = () => {
   const [filter, setFilter] = useState<CustFilter>('all');
   const [showSearch, setShowSearch] = useState(false);
   const [query, setQuery] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(60);
   const [showAddModal, setShowAddModal] = useState(false);
   const { customerId } = useParams<{ customerId?: string }>();
   const navigate = useNavigate();
@@ -49,8 +53,14 @@ export const CustomersScreen: React.FC = () => {
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [schedule, setSchedule] = useState<ScheduleType>('Morning');
-  const [productId, setProductId] = useState(products[1]?.id || products[0]?.id || '');
+  const [productId, setProductId] = useState(products[0]?.id || '');
   const [quantity, setQuantity] = useState(1);
+
+  useEffect(() => {
+    if (!productId && products.length > 0) {
+      setProductId(products[0].id);
+    }
+  }, [products, productId]);
 
   useEffect(() => {
     if (quickGlanceFilter) {
@@ -100,7 +110,21 @@ export const CustomersScreen: React.FC = () => {
     <div className="bg-[#F4F8F5] min-h-full pb-24">
       <div className="sticky top-0 z-20 bg-[#F4F8F5]/95 backdrop-blur-sm px-4 pt-4 pb-2">
         <div className="flex items-center justify-between mb-3">
-          <h1 className="text-[22px] font-bold text-slate-900 tracking-tight">Customers</h1>
+          <div className="flex items-center gap-2">
+            {isAdminSubpage && (
+              <button
+                type="button"
+                onClick={() => navigate('/app/admin')}
+                className="p-1.5 -ml-1.5 rounded-full text-slate-700 hover:bg-emerald-100/60 transition-colors cursor-pointer"
+                aria-label="Back to Admin"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+            )}
+            <h1 className="text-[22px] font-bold text-slate-900 tracking-tight">
+              Selling Customers
+            </h1>
+          </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -174,68 +198,83 @@ export const CustomersScreen: React.FC = () => {
             No matching customers found.
           </div>
         ) : (
-          filteredCustomers.slice(0, 60).map((c) => {
-            const prod = products.find((p) => p.id === c.productId);
-            return (
-              <div
-                key={c.id}
-                onClick={() => navigate(`/app/customers/${c.id}`)}
-                className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-[0_1px_3px_rgba(15,23,42,0.02)] hover:border-emerald-200 transition-colors cursor-pointer"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="text-[15.5px] font-bold text-slate-900 truncate">
-                        {c.name}
-                      </p>
-                      {c.isOnVacation && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full">
-                          <PauseCircle className="w-3 h-3" /> Vacation
+          <>
+            {filteredCustomers.slice(0, visibleLimit).map((c) => {
+              const prod = products.find((p) => p.id === c.productId);
+              return (
+                <div
+                  key={c.id}
+                  onClick={() =>
+                    navigate(
+                      isAdminSubpage ? `/app/admin/customers/${c.id}` : `/app/customers/${c.id}`
+                    )
+                  }
+                  className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-[0_1px_3px_rgba(15,23,42,0.02)] hover:border-emerald-200 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="text-[15.5px] font-bold text-slate-900 truncate">
+                          {c.name}
+                        </p>
+                        {c.isOnVacation && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full">
+                            <PauseCircle className="w-3 h-3" /> Vacation
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[12.5px] text-slate-500 mt-1 flex items-center gap-1.5">
+                        {c.schedule === 'Morning' ? (
+                          <Sun className="w-3.5 h-3.5 text-amber-500" />
+                        ) : (
+                          <Moon className="w-3.5 h-3.5 text-indigo-500" />
+                        )}
+                        <span>
+                          {prod ? `${prod.name} (${prod.unit})` : 'No product'} × {c.quantity}
                         </span>
+                      </p>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      {c.dueAmount > 0 && (
+                        <p className="text-[13.5px] font-bold text-rose-600">
+                          Due {formatINR(c.dueAmount)}
+                        </p>
+                      )}
+                      {c.advanceAmount > 0 && (
+                        <p className="text-[12.5px] font-bold text-emerald-600">
+                          Adv {formatINR(c.advanceAmount)}
+                        </p>
+                      )}
+                      {c.dueAmount === 0 && c.advanceAmount === 0 && (
+                        <p className="text-[12px] font-semibold text-slate-400">Settled</p>
                       )}
                     </div>
-                    <p className="text-[12.5px] text-slate-500 mt-1 flex items-center gap-1.5">
-                      {c.schedule === 'Morning' ? (
-                        <Sun className="w-3.5 h-3.5 text-amber-500" />
-                      ) : (
-                        <Moon className="w-3.5 h-3.5 text-indigo-500" />
-                      )}
-                      <span>
-                        {prod ? `${prod.name} (${prod.unit})` : 'Milk'} × {c.quantity}
-                      </span>
-                    </p>
                   </div>
 
-                  <div className="text-right shrink-0">
-                    {c.dueAmount > 0 && (
-                      <p className="text-[13.5px] font-bold text-rose-600">
-                        Due {formatINR(c.dueAmount)}
-                      </p>
-                    )}
-                    {c.advanceAmount > 0 && (
-                      <p className="text-[12.5px] font-bold text-emerald-600">
-                        Adv {formatINR(c.advanceAmount)}
-                      </p>
-                    )}
-                    {c.dueAmount === 0 && c.advanceAmount === 0 && (
-                      <p className="text-[12px] font-semibold text-slate-400">Settled</p>
-                    )}
+                  <div className="flex items-center justify-between gap-3 mt-2.5 pt-2.5 border-t border-slate-100 text-[12px] text-slate-400">
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <MapPin className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{c.address || 'No address'}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 shrink-0">
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>{c.phone || 'No phone'}</span>
+                    </span>
                   </div>
                 </div>
-
-                <div className="flex items-center justify-between gap-3 mt-2.5 pt-2.5 border-t border-slate-100 text-[12px] text-slate-400">
-                  <span className="inline-flex items-center gap-1 truncate">
-                    <MapPin className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{c.address}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 shrink-0">
-                    <Phone className="w-3.5 h-3.5" />
-                    <span>{c.phone}</span>
-                  </span>
-                </div>
-              </div>
-            );
-          })
+              );
+            })}
+            {filteredCustomers.length > visibleLimit && (
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((v) => v + 60)}
+                className="w-full py-2.5 rounded-xl bg-white border border-slate-200 text-[13px] font-semibold text-[#15803D] hover:bg-emerald-50 cursor-pointer"
+              >
+                Load More ({filteredCustomers.length - visibleLimit} remaining)
+              </button>
+            )}
+          </>
         )}
       </div>
 
@@ -328,11 +367,15 @@ export const CustomersScreen: React.FC = () => {
                     onChange={(e) => setProductId(e.target.value)}
                     className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[13.5px] bg-white focus:outline-none focus:border-[#15803D]"
                   >
-                    {products.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.unit})
-                      </option>
-                    ))}
+                    {products.length === 0 ? (
+                      <option value="">No products yet (optional)</option>
+                    ) : (
+                      products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.unit})
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
                 <div>
@@ -364,7 +407,9 @@ export const CustomersScreen: React.FC = () => {
       {editingCustomer && (
         <div
           className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center"
-          onClick={() => navigate('/app/customers')}
+          onClick={() =>
+            navigate(isAdminSubpage ? '/app/admin/customers' : '/app/customers')
+          }
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -377,7 +422,9 @@ export const CustomersScreen: React.FC = () => {
               </h3>
               <button
                 type="button"
-                onClick={() => navigate('/app/customers')}
+                onClick={() =>
+                  navigate(isAdminSubpage ? '/app/admin/customers' : '/app/customers')
+                }
                 className="p-1 text-slate-400 cursor-pointer"
               >
                 <X className="w-5 h-5" />

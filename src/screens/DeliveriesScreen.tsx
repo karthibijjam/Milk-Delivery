@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Bike,
   CheckSquare,
@@ -35,8 +36,8 @@ export const DeliveriesScreen: React.FC = () => {
     bulkUpdateOrderStatus,
     updateOrderItem,
     ensureOrdersForDate,
-    setActiveTab,
   } = useApp();
+  const navigate = useNavigate();
 
   const [dateOffset, setDateOffset] = useState(0);
   const [statusTab, setStatusTab] = useState<StatusTab>('Pending');
@@ -138,7 +139,7 @@ export const DeliveriesScreen: React.FC = () => {
 
   const openEditModal = (order: DeliveryOrder) => {
     setEditingOrder(order);
-    setEditProductId(order.productId);
+    setEditProductId(order.productId || products[0]?.id || '');
     setEditQty(order.quantity);
   };
 
@@ -321,7 +322,7 @@ export const DeliveriesScreen: React.FC = () => {
                       )}
                       <button
                         type="button"
-                        onClick={() => setActiveTab('customers')}
+                        onClick={() => navigate(`/app/admin/customers/${order.customerId}`)}
                         className="inline-flex items-center gap-1 text-[16px] font-bold text-[#15803D] hover:underline truncate cursor-pointer"
                       >
                         <span className="truncate">{order.customerName}</span>
@@ -635,11 +636,15 @@ export const DeliveriesScreen: React.FC = () => {
                   onChange={(e) => setEditProductId(e.target.value)}
                   className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] font-medium text-slate-800 bg-white focus:outline-none focus:border-[#15803D]"
                 >
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.unit}) — ₹{p.price}
-                    </option>
-                  ))}
+                  {products.length === 0 ? (
+                    <option value="">No products available</option>
+                  ) : (
+                    products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.unit}) — ₹{p.price}
+                      </option>
+                    ))
+                  )}
                 </select>
               </div>
 

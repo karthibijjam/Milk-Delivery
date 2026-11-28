@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Truck, ReceiptText, Users, SlidersHorizontal } from 'lucide-react';
+import { Home, Truck, ReceiptText, ShoppingBasket, SlidersHorizontal } from 'lucide-react';
 import { TabId } from '../types';
 
 interface BottomNavProps {
@@ -7,11 +7,15 @@ interface BottomNavProps {
   onChange: (tab: TabId) => void;
 }
 
-const TABS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }[] = [
+const TABS: {
+  id: TabId;
+  label: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+}[] = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'deliveries', label: 'Deliveries', icon: Truck },
   { id: 'bills', label: 'Bills', icon: ReceiptText },
-  { id: 'customers', label: 'Customers', icon: Users },
+  { id: 'purchase', label: 'Purchase', icon: ShoppingBasket },
   { id: 'admin', label: 'Admin', icon: SlidersHorizontal },
 ];
 

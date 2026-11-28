@@ -1,4 +1,4 @@
-export type TabId = 'home' | 'deliveries' | 'bills' | 'customers' | 'admin';
+export type TabId = 'home' | 'deliveries' | 'bills' | 'purchase' | 'admin';
 
 export type ScheduleType = 'Morning' | 'Evening';
 
@@ -92,6 +92,33 @@ export interface AppUser {
   name: string;
   phone: string;
   email: string;
+  avatarUrl?: string;
   role: UserRole;
+  active: boolean;
+}
+
+export interface MilkPurchase {
+  id: string;
+  date: string; // YYYY-MM-DD
+  farmerId?: string;
+  farmerName: string;
+  farmerPhone: string;
+  milkType: 'Buffalo Milk' | 'Cow Milk' | 'Mixed Milk';
+  schedule: ScheduleType;
+  quantityLitres: number;
+  fatPercent?: number;
+  ratePerLitre: number;
+  totalAmount: number;
+  paymentStatus: 'Pending' | 'Paid';
+}
+
+export interface PurchasingCustomer {
+  id: string;
+  name: string;
+  phone: string;
+  address: string;
+  milkType: 'Buffalo Milk' | 'Cow Milk' | 'Mixed Milk';
+  defaultRate: number;
+  schedule: ScheduleType;
   active: boolean;
 }

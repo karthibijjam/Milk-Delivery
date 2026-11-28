@@ -19,6 +19,7 @@ export const BillsScreen: React.FC = () => {
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthISO);
   const [showSearch, setShowSearch] = useState(false);
   const [query, setQuery] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(60);
 
   // Collect payment modal
   const [payingCustomer, setPayingCustomer] = useState<Customer | null>(null);
@@ -39,6 +40,11 @@ export const BillsScreen: React.FC = () => {
     const pending = Math.max(0, billSoFar - received);
     return { billSoFar, received, pending };
   }, [orders, payments, baseMonthBill, selectedMonth]);
+
+  const monthPayments = useMemo(
+    () => payments.filter((p) => p.date.startsWith(selectedMonth)),
+    [payments, selectedMonth]
+  );
 
   const filteredCustomers = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -112,7 +118,7 @@ export const BillsScreen: React.FC = () => {
             { id: 'all', label: `All (${customers.length})` },
             { id: 'due', label: `Due (${customers.filter((c) => c.dueAmount > 0).length})` },
             { id: 'paid', label: 'Cleared' },
-            { id: 'payments', label: `Payments (${payments.length})` },
+            { id: 'payments', label: `Payments (${monthPayments.length})` },
           ].map((t) => (
             <button
               key={t.id}
@@ -156,16 +162,18 @@ export const BillsScreen: React.FC = () => {
 
         {/* Payments History View */}
         {filter === 'payments' ? (
-          payments.length === 0 ? (
+          monthPayments.length === 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center">
               <Wallet className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-              <p className="text-[14px] font-semibold text-slate-600">No payments recorded yet</p>
+              <p className="text-[14px] font-semibold text-slate-600">
+                No payments recorded in {selectedMonth}
+              </p>
               <p className="text-[12.5px] text-slate-400 mt-1">
                 Tap Collect on any customer bill to record a payment.
               </p>
             </div>
           ) : (
-            payments.map((p) => (
+            monthPayments.map((p) => (
               <div
                 key={p.id}
                 className="bg-white rounded-2xl border border-slate-200/80 p-4 flex items-center justify-between"
@@ -183,42 +191,53 @@ export const BillsScreen: React.FC = () => {
             ))
           )
         ) : (
-          filteredCustomers.slice(0, 60).map((c) => (
-            <div
-              key={c.id}
-              className="bg-white rounded-2xl border border-slate-200/80 p-4 flex items-center justify-between gap-3 shadow-[0_1px_3px_rgba(15,23,42,0.02)]"
-            >
-              <div className="min-w-0">
-                <p className="text-[15px] font-bold text-slate-900 truncate">{c.name}</p>
-                <p className="text-[12px] text-slate-400 mt-0.5 truncate">{c.phone}</p>
-                <div className="flex items-center gap-2 mt-1.5">
-                  {c.dueAmount > 0 ? (
-                    <span className="text-[12.5px] font-bold text-rose-600">
-                      Due: {formatINR(c.dueAmount)}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-emerald-600">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Cleared
-                    </span>
-                  )}
-                  {c.advanceAmount > 0 && (
-                    <span className="text-[11.5px] font-semibold bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full">
-                      Adv: {formatINR(c.advanceAmount)}
-                    </span>
-                  )}
+          <>
+            {filteredCustomers.slice(0, visibleLimit).map((c) => (
+              <div
+                key={c.id}
+                className="bg-white rounded-2xl border border-slate-200/80 p-4 flex items-center justify-between gap-3 shadow-[0_1px_3px_rgba(15,23,42,0.02)]"
+              >
+                <div className="min-w-0">
+                  <p className="text-[15px] font-bold text-slate-900 truncate">{c.name}</p>
+                  <p className="text-[12px] text-slate-400 mt-0.5 truncate">{c.phone}</p>
+                  <div className="flex items-center gap-2 mt-1.5">
+                    {c.dueAmount > 0 ? (
+                      <span className="text-[12.5px] font-bold text-rose-600">
+                        Due: {formatINR(c.dueAmount)}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-emerald-600">
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Cleared
+                      </span>
+                    )}
+                    {c.advanceAmount > 0 && (
+                      <span className="text-[11.5px] font-semibold bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full">
+                        Adv: {formatINR(c.advanceAmount)}
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
 
+                <button
+                  type="button"
+                  onClick={() => openPayModal(c)}
+                  className="shrink-0 inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#ECFDF5] text-[#15803D] text-[13px] font-semibold hover:bg-emerald-100 transition-colors cursor-pointer"
+                >
+                  <IndianRupee className="w-3.5 h-3.5" />
+                  <span>Collect</span>
+                </button>
+              </div>
+            ))}
+            {filteredCustomers.length > visibleLimit && (
               <button
                 type="button"
-                onClick={() => openPayModal(c)}
-                className="shrink-0 inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#ECFDF5] text-[#15803D] text-[13px] font-semibold hover:bg-emerald-100 transition-colors cursor-pointer"
+                onClick={() => setVisibleLimit((v) => v + 60)}
+                className="w-full py-2.5 rounded-xl bg-white border border-slate-200 text-[13px] font-semibold text-[#15803D] hover:bg-emerald-50 cursor-pointer"
               >
-                <IndianRupee className="w-3.5 h-3.5" />
-                <span>Collect</span>
+                Load More ({filteredCustomers.length - visibleLimit} remaining)
               </button>
-            </div>
-          ))
+            )}
+          </>
         )}
       </div>
 

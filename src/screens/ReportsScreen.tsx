@@ -113,6 +113,7 @@ export const ReportsScreen: React.FC = () => {
   ) as ReportType | null;
 
   const [pdfPreview, setPdfPreview] = useState<GeneratedPdfResult | null>(null);
+  const [reportError, setReportError] = useState('');
 
   // Clean up blob URLs when changing report or unmounting
   useEffect(() => {
@@ -123,10 +124,17 @@ export const ReportsScreen: React.FC = () => {
 
   useEffect(() => {
     setPdfPreview(null);
+    setReportError('');
   }, [activeReport]);
 
   // --- Sales Bill State ---
   const [salesCustomerId, setSalesCustomerId] = useState(customers[0]?.id || '');
+
+  useEffect(() => {
+    if (!salesCustomerId && customers.length > 0) {
+      setSalesCustomerId(customers[0].id);
+    }
+  }, [customers, salesCustomerId]);
   const [salesPeriodMode, setSalesPeriodMode] = useState<SalesPeriodMode>('month');
   const [salesMonth, setSalesMonth] = useState(getCurrentMonthISO);
   const [salesCycle, setSalesCycle] = useState<TenDayCycle>('1-10');
@@ -179,8 +187,12 @@ export const ReportsScreen: React.FC = () => {
   }, [orders, delStart, delEnd, delSchedule, delStatus]);
 
   const handleGenerateSalesBill = async () => {
+    setReportError('');
     const customer = customers.find((c) => c.id === salesCustomerId) || customers[0];
-    if (!customer) return;
+    if (!customer) {
+      setReportError('No customers available. Please add a customer first.');
+      return;
+    }
     const product = products.find((p) => p.id === customer.productId);
 
     let start = salesStart;
@@ -196,6 +208,9 @@ export const ReportsScreen: React.FC = () => {
       start = r.start;
       end = r.end;
       periodLabel = `10-Day Cycle (${salesCycle} of ${salesMonth})`;
+    } else if (start > end) {
+      setReportError('From Date cannot be after To Date.');
+      return;
     }
 
     const custOrders = orders.filter(
@@ -215,6 +230,12 @@ export const ReportsScreen: React.FC = () => {
   };
 
   const handleGeneratePurchaseBill = async () => {
+    setReportError('');
+    const validItems = purchaseItems.filter((i) => i.description.trim() !== '');
+    if (validItems.length === 0) {
+      setReportError('Please enter at least one purchase item description.');
+      return;
+    }
     const res = await generatePurchaseBillPDF({
       profile,
       vendorName: vendorName.trim() || 'Supplier',
@@ -222,7 +243,7 @@ export const ReportsScreen: React.FC = () => {
       vendorGst,
       billNumber: billNumber.trim() || 'PB-001',
       billDate,
-      items: purchaseItems.filter((i) => i.description.trim() !== ''),
+      items: validItems,
     });
     setPdfPreview(res);
   };
@@ -252,6 +273,13 @@ export const ReportsScreen: React.FC = () => {
           </p>
         </div>
       </div>
+
+      {/* Validation Error Banner */}
+      {reportError && (
+        <div className="mx-4 mt-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-[12.5px] font-semibold text-rose-600">
+          {reportError}
+        </div>
+      )}
 
       {/* Reports Hub */}
       {!activeReport && (
