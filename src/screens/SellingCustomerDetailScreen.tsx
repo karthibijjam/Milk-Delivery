@@ -13,6 +13,7 @@ import {
   Moon,
   PauseCircle,
   Phone,
+  Plus,
   ShoppingBag,
   Sun,
   Truck,
@@ -21,11 +22,14 @@ import {
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
-import { ScheduleType } from '../types';
+import { CustomerSubscription } from '../types';
 import { formatINR, formatMonthLabel, getCurrentMonthISO, pad2 } from '../utils/format';
 import { generateSalesBillPDF } from '../utils/reportGenerator';
+import { computeMonthlyLedger } from '../utils/ledger';
 import {
-  formatSubscriptionFrequency,
+  formatSingleSubscriptionFrequency,
+  getCustomerSubscriptions,
+  isSingleSubscriptionActiveOnDate,
   isSubscriptionActiveOnDate,
 } from '../utils/subscription';
 import { SubscriptionModal } from '../components/SubscriptionModal';
@@ -41,7 +45,10 @@ export const SellingCustomerDetailScreen: React.FC = () => {
     routes,
     orders,
     payments,
+    places,
     updateCustomer,
+    saveCustomerSubscriptions,
+    addPlace,
     recordPayment,
     addSpotOrder,
   } = useApp();
@@ -58,6 +65,8 @@ export const SellingCustomerDetailScreen: React.FC = () => {
   const [billMonth, setBillMonth] = useState(getCurrentMonthISO());
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
   const [showSubModal, setShowSubModal] = useState(false);
+  const [editingSub, setEditingSub] = useState<CustomerSubscription | null>(null);
+  const [isNewSub, setIsNewSub] = useState(false);
   const [showCustomSaleModal, setShowCustomSaleModal] = useState(false);
   const [saleNotice, setSaleNotice] = useState<string | null>(null);
   const [showPayModal, setShowPayModal] = useState(false);
@@ -68,22 +77,18 @@ export const SellingCustomerDetailScreen: React.FC = () => {
   // Edit state
   const [editName, setEditName] = useState(customer?.name || '');
   const [editPhone, setEditPhone] = useState(customer?.phone || '');
+  const [editPlace, setEditPlace] = useState(customer?.place || places?.[0] || 'Bhadrachalam');
+  const [showEditNewPlace, setShowEditNewPlace] = useState(false);
+  const [editNewPlaceInput, setEditNewPlaceInput] = useState('');
   const [editAddress, setEditAddress] = useState(customer?.address || '');
-  const [editSchedule, setEditSchedule] = useState<ScheduleType>(
-    customer?.schedule || 'Morning'
-  );
-  const [editProductId, setEditProductId] = useState(customer?.productId || '');
-  const [editQty, setEditQty] = useState(customer?.quantity || 1);
   const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
     if (!customer) return;
     setEditName(customer.name || '');
     setEditPhone(customer.phone || '');
+    setEditPlace(customer.place || places?.[0] || 'Bhadrachalam');
     setEditAddress(customer.address || '');
-    setEditSchedule(customer.schedule || 'Morning');
-    setEditProductId(customer.productId || '');
-    setEditQty(customer.quantity || 1);
   }, [customer]);
 
   if (!customer) {
@@ -126,17 +131,13 @@ export const SellingCustomerDetailScreen: React.FC = () => {
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editName.trim()) return;
-    const route = routes.find((r) => r.schedule === editSchedule) || routes[0];
+    if (!editName.trim() || !editPhone.trim()) return;
     updateCustomer({
       ...customer,
       name: editName.trim(),
       phone: editPhone.trim(),
+      place: editPlace || 'Bhadrachalam',
       address: editAddress.trim(),
-      schedule: editSchedule,
-      routeId: route?.id || customer.routeId,
-      productId: editProductId,
-      quantity: Math.max(1, editQty),
     });
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2500);
@@ -171,6 +172,12 @@ export const SellingCustomerDetailScreen: React.FC = () => {
         </div>
 
         <h1 className="text-[21px] font-extrabold tracking-tight">{customer.name}</h1>
+        {customer.place && (
+          <p className="text-[12.5px] font-semibold text-emerald-200 flex items-center gap-1 mt-0.5">
+            <MapPin className="w-3.5 h-3.5" />
+            <span>{customer.place}</span>
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-emerald-100/90 mt-1">
           <span className="inline-flex items-center gap-1">
             <Phone className="w-3.5 h-3.5" />
@@ -244,35 +251,77 @@ export const SellingCustomerDetailScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Current Subscription Banner & Quick Actions */}
+        {/* Subscriptions List & Quick Actions */}
         <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 text-[13.5px] min-w-0">
-              {customer.schedule === 'Morning' ? (
-                <Sun className="w-4 h-4 text-amber-500 shrink-0" />
-              ) : (
-                <Moon className="w-4 h-4 text-indigo-500 shrink-0" />
-              )}
-              <div className="min-w-0">
-                <p className="font-semibold text-slate-800 truncate">
-                  {prod
-                    ? `${prod.name} (${prod.unit}) × ${customer.quantity}`
-                    : 'No active subscription'}
-                </p>
-                <p className="text-[11.5px] text-slate-400">
-                  {customer.schedule} Route • {formatSubscriptionFrequency(customer)}
-                </p>
-              </div>
-            </div>
+          <div className="flex items-center justify-between">
+            <span className="text-[11.5px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+              <CalendarClock className="w-3.5 h-3.5 text-[#15803D]" />
+              Subscriptions ({getCustomerSubscriptions(customer).length})
+            </span>
             <button
               type="button"
-              onClick={() => setShowSubModal(true)}
-              className="shrink-0 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-[#15803D] text-[11.5px] font-bold flex items-center gap-1 cursor-pointer"
+              onClick={() => {
+                setEditingSub(null);
+                setIsNewSub(true);
+                setShowSubModal(true);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#15803D] text-[11.5px] font-bold cursor-pointer"
             >
-              <CalendarClock className="w-3.5 h-3.5" />
-              <span>{prod ? 'Manage' : 'Set Sub'}</span>
+              <Plus className="w-3 h-3" />
+              <span>Add Subscription</span>
             </button>
           </div>
+
+          {getCustomerSubscriptions(customer).length === 0 ? (
+            <p className="text-[12.5px] text-slate-400 py-1">
+              No subscriptions yet. Tap &ldquo;Add Subscription&rdquo; to set up Morning/Evening delivery.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {getCustomerSubscriptions(customer).map((sub) => {
+                const subProd = products.find((p) => p.id === sub.productId);
+                const subRoute = routes.find((r) => r.id === sub.routeId);
+                return (
+                  <div
+                    key={sub.id}
+                    className="rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {sub.schedule === 'Morning' ? (
+                        <Sun className="w-4 h-4 text-amber-500 shrink-0" />
+                      ) : (
+                        <Moon className="w-4 h-4 text-indigo-500 shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-[13px] font-bold text-slate-800 truncate">
+                          {subProd
+                            ? `${subProd.name} (${subProd.unit}) × ${sub.quantity}`
+                            : 'Product'}
+                          {sub.paused ? ' • Paused' : ''}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {sub.schedule}
+                          {subRoute ? ` (${subRoute.name})` : ''} •{' '}
+                          {formatSingleSubscriptionFrequency(sub)} • From {sub.startDate}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSub(sub);
+                        setIsNewSub(false);
+                        setShowSubModal(true);
+                      }}
+                      className="shrink-0 px-2.5 py-1 rounded-full bg-white border border-slate-200 text-[#15803D] text-[11px] font-bold cursor-pointer"
+                    >
+                      Manage
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           <button
             type="button"
@@ -487,19 +536,33 @@ export const SellingCustomerDetailScreen: React.FC = () => {
                           </span>
                         </div>
                       ))
-                    ) : selectedStatus === 'subscribed' ? (
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <p className="text-[13.5px] font-semibold text-slate-800">
-                            {prod ? prod.name : 'Active Subscription'}
-                          </p>
-                          <p className="text-[12px] text-slate-400 mt-0.5">
-                            Qty: {customer.quantity} {prod ? `• ${prod.unit}` : ''}
-                          </p>
-                        </div>
-                        <span className="text-[11.5px] font-semibold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700">
-                          Subscribed
-                        </span>
+                    ) : selectedStatus === 'subscribed' && selectedDate ? (
+                      <div className="space-y-2">
+                        {getCustomerSubscriptions(customer)
+                          .filter((s) => isSingleSubscriptionActiveOnDate(s, selectedDate, customer.active))
+                          .map((sub) => {
+                            const subProd = products.find((p) => p.id === sub.productId);
+                            return (
+                              <div key={sub.id} className="flex items-center justify-between">
+                                <div>
+                                  <p className="text-[13.5px] font-semibold text-slate-800 flex items-center gap-1.5">
+                                    {sub.schedule === 'Morning' ? (
+                                      <Sun className="w-3.5 h-3.5 text-amber-500" />
+                                    ) : (
+                                      <Moon className="w-3.5 h-3.5 text-indigo-500" />
+                                    )}
+                                    <span>{subProd ? subProd.name : 'Active Subscription'}</span>
+                                  </p>
+                                  <p className="text-[12px] text-slate-400 mt-0.5">
+                                    Qty: {sub.quantity} {subProd ? `• ${subProd.unit}` : ''} • {sub.schedule}
+                                  </p>
+                                </div>
+                                <span className="text-[11.5px] font-semibold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700">
+                                  Subscribed
+                                </span>
+                              </div>
+                            );
+                          })}
                       </div>
                     ) : (
                       <p className="text-[13px] text-slate-400">
@@ -553,16 +616,24 @@ export const SellingCustomerDetailScreen: React.FC = () => {
             return { base, gst, total: +(base + gst).toFixed(2) };
           };
 
+          const monthlyLedger = computeMonthlyLedger(
+            deliveredOrders.map((o) => ({ date: o.date, amount: getOrderAmounts(o).total })),
+            custPayments.map((p) => ({ date: p.date, amount: p.amount }))
+          );
+          const selectedMonthData = monthlyLedger.months.find((m) => m.monthISO === billMonth);
+
           // Column 1: Previous Balance (strictly before monthStart)
           const prevDelivered = deliveredOrders.filter((o) => o.date < monthStart);
           const prevBilled = prevDelivered.reduce(
             (s, o) => s + getOrderAmounts(o).total,
             0
           );
-          const prevPaid = custPayments
-            .filter((p) => p.date < monthStart)
-            .reduce((s, p) => s + p.amount, 0);
-          const prevRemaining = prevBilled - prevPaid;
+          const prevPaid = +(
+            prevBilled - (selectedMonthData ? selectedMonthData.openingDue : Math.max(0, prevBilled - custPayments.filter((p) => p.date < monthStart).reduce((s, p) => s + p.amount, 0)))
+          ).toFixed(2);
+          const prevRemaining = selectedMonthData
+            ? selectedMonthData.openingDue
+            : +(prevBilled - custPayments.filter((p) => p.date < monthStart).reduce((s, p) => s + p.amount, 0)).toFixed(2);
 
           // Column 2: This Month Bill
           const monthDelivered = deliveredOrders.filter(
@@ -743,13 +814,87 @@ export const SellingCustomerDetailScreen: React.FC = () => {
                     </p>
                     <p className="text-[11px] text-slate-300">
                       Prev ({formatINR(prevRemaining)}) + Month ({formatINR(monthTotal)})
-                      {monthPaid > 0 ? ` - Paid (${formatINR(monthPaid)})` : ''}
+                      {(selectedMonthData?.allocatedPaid ?? monthPaid) > 0
+                        ? ` - FIFO Paid (${formatINR(selectedMonthData?.allocatedPaid ?? monthPaid)})`
+                        : ''}
                     </p>
                   </div>
                   <p className="text-[18px] font-extrabold text-emerald-300">
-                    {formatINR(totalSumPayable)}
+                    {formatINR(selectedMonthData?.closingDue ?? totalSumPayable)}
                   </p>
                 </div>
+              </div>
+
+              {/* Month-wise Bill & Payment Status (FIFO Allocation) */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-slate-100">
+                  <p className="text-[12.5px] font-bold text-slate-800">
+                    Month-wise Payment Status ({monthlyLedger.months.length} months)
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Payments settle the oldest unpaid month first; remaining due carries forward.
+                  </p>
+                </div>
+
+                {monthlyLedger.months.length === 0 ? (
+                  <p className="p-5 text-center text-[13px] text-slate-400">
+                    No monthly bills generated yet.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {monthlyLedger.months.map((m) => (
+                      <button
+                        key={m.monthISO}
+                        type="button"
+                        onClick={() => setBillMonth(m.monthISO)}
+                        className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${
+                          m.monthISO === billMonth ? 'bg-emerald-50/60' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="text-[13.5px] font-bold text-slate-900">
+                            {m.monthLabel}
+                          </span>
+                          <span
+                            className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                              m.status === 'Paid'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : m.status === 'Partial'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-rose-100 text-rose-700'
+                            }`}
+                          >
+                            {m.status}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1 text-[11px]">
+                          <div>
+                            <p className="text-slate-400">Bill</p>
+                            <p className="font-bold text-slate-800">{formatINR(m.billed)}</p>
+                          </div>
+                          <div>
+                            <p className="text-slate-400">Carry-Fwd</p>
+                            <p className="font-semibold text-slate-600">{formatINR(m.openingDue)}</p>
+                          </div>
+                          <div>
+                            <p className="text-slate-400">Paid (FIFO)</p>
+                            <p className="font-bold text-emerald-700">{formatINR(m.allocatedPaid)}</p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-slate-400">Due</p>
+                            <p
+                              className={`font-bold ${
+                                m.closingDue > 0 ? 'text-rose-600' : 'text-emerald-700'
+                              }`}
+                            >
+                              {formatINR(m.closingDue)}
+                            </p>
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {pdfNotice && (
@@ -758,14 +903,27 @@ export const SellingCustomerDetailScreen: React.FC = () => {
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={handleDownloadMergedBill}
-                className="w-full py-3 rounded-2xl bg-[#15803D] hover:bg-[#166534] text-white text-[13.5px] font-bold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>Download Merged Tax Bill (PDF with HSN & GST)</span>
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadMergedBill}
+                  className="py-3 rounded-2xl bg-[#15803D] hover:bg-[#166534] text-white text-[12.5px] font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Merged PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayAmount(customer.dueAmount > 0 ? String(customer.dueAmount) : '');
+                    setShowPayModal(true);
+                  }}
+                  className="py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-[12.5px] font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <IndianRupee className="w-4 h-4 text-emerald-300" />
+                  <span>+ Add Payment</span>
+                </button>
+              </div>
 
               {/* Simple Chronological Ledger */}
               <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
@@ -913,35 +1071,75 @@ export const SellingCustomerDetailScreen: React.FC = () => {
                 className="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-[14px]"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
-                  Mobile Number
+            <div>
+              <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                Mobile Number *
+              </label>
+              <input
+                type="tel"
+                required
+                value={editPhone}
+                onChange={(e) => setEditPhone(e.target.value)}
+                className="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-[14px]"
+              />
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-[12px] font-semibold text-slate-500">
+                  Place
                 </label>
-                <input
-                  type="tel"
-                  value={editPhone}
-                  onChange={(e) => setEditPhone(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px]"
-                />
-              </div>
-              <div>
-                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
-                  Schedule
-                </label>
-                <select
-                  value={editSchedule}
-                  onChange={(e) => setEditSchedule(e.target.value as ScheduleType)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px] bg-white"
+                <button
+                  type="button"
+                  onClick={() => setShowEditNewPlace((s) => !s)}
+                  className="text-[11.5px] font-bold text-[#15803D] cursor-pointer"
                 >
-                  <option value="Morning">Morning</option>
-                  <option value="Evening">Evening</option>
-                </select>
+                  {showEditNewPlace ? 'Cancel' : '+ Add New Place'}
+                </button>
               </div>
+              {showEditNewPlace ? (
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={editNewPlaceInput}
+                    onChange={(e) => setEditNewPlaceInput(e.target.value)}
+                    placeholder="Enter new place name"
+                    className="flex-1 border border-slate-200 rounded-xl px-3.5 py-2 text-[14px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clean = editNewPlaceInput.trim();
+                      if (!clean) return;
+                      addPlace(clean);
+                      setEditPlace(clean);
+                      setEditNewPlaceInput('');
+                      setShowEditNewPlace(false);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#15803D] text-white text-[13px] font-bold cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </div>
+              ) : (
+                <select
+                  value={editPlace}
+                  onChange={(e) => setEditPlace(e.target.value)}
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-[14px] bg-white"
+                >
+                  {(places && places.length > 0
+                    ? places
+                    : ['Bhadrachalam', 'Sarapaka']
+                  ).map((pl) => (
+                    <option key={pl} value={pl}>
+                      {pl}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             <div>
               <label className="block text-[12px] font-semibold text-slate-500 mb-1">
-                Address
+                Address (Optional)
               </label>
               <input
                 type="text"
@@ -949,37 +1147,6 @@ export const SellingCustomerDetailScreen: React.FC = () => {
                 onChange={(e) => setEditAddress(e.target.value)}
                 className="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-[14px]"
               />
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div className="col-span-2">
-                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
-                  Daily Product
-                </label>
-                <select
-                  value={editProductId}
-                  onChange={(e) => setEditProductId(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px] bg-white"
-                >
-                  <option value="">No product assigned</option>
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.unit})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
-                  Qty
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  value={editQty}
-                  onChange={(e) => setEditQty(Number(e.target.value))}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[14px] font-bold text-center"
-                />
-              </div>
             </div>
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-slate-700">
@@ -1084,14 +1251,20 @@ export const SellingCustomerDetailScreen: React.FC = () => {
 
       <SubscriptionModal
         isOpen={showSubModal}
-        onClose={() => setShowSubModal(false)}
+        onClose={() => {
+          setShowSubModal(false);
+          setEditingSub(null);
+          setIsNewSub(false);
+        }}
         customers={customers}
         products={products}
         routes={routes}
         initialCustomer={customer}
-        onSave={(updated) => {
-          updateCustomer(updated);
-          setSaleNotice('Subscription & route updated.');
+        editingSubscription={editingSub}
+        isNewSubscription={isNewSub}
+        onSaveSubscriptions={(custId, subs, effectiveFrom) => {
+          saveCustomerSubscriptions(custId, subs, effectiveFrom);
+          setSaleNotice(`Subscription updated effective from ${effectiveFrom}.`);
           setTimeout(() => setSaleNotice(null), 3500);
         }}
       />

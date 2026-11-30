@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   IndianRupee,
+  Plus,
   Search,
   Wallet,
   X,
@@ -10,16 +11,28 @@ import { useApp } from '../context/AppContext';
 import { Customer } from '../types';
 import { formatINR, getCurrentMonthISO } from '../utils/format';
 import { MonthPicker } from '../components/MonthPicker';
+import { PaymentEntryModal } from '../components/PaymentEntryModal';
 
-type BillFilter = 'all' | 'due' | 'paid' | 'payments';
+type BillFilter = 'all' | 'due' | 'paid' | 'payments' | 'payouts';
 
 export const BillsScreen: React.FC = () => {
-  const { customers, payments, orders, baseMonthBill, recordPayment } = useApp();
+  const {
+    customers,
+    purchasingCustomers,
+    products,
+    payments,
+    farmerPayments,
+    orders,
+    baseMonthBill,
+    recordPayment,
+    recordFarmerPayment,
+  } = useApp();
   const [filter, setFilter] = useState<BillFilter>('all');
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthISO);
   const [showSearch, setShowSearch] = useState(false);
   const [query, setQuery] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(60);
+  const [showAddPayModal, setShowAddPayModal] = useState(false);
 
   // Collect payment modal
   const [payingCustomer, setPayingCustomer] = useState<Customer | null>(null);
@@ -31,7 +44,12 @@ export const BillsScreen: React.FC = () => {
     const currentMonth = getCurrentMonthISO();
     const deliveredVal = orders
       .filter((o) => o.status === 'Delivered' && o.date.startsWith(selectedMonth))
-      .reduce((s, o) => s + o.unitPrice * o.quantity, 0);
+      .reduce((s, o) => {
+        const matchedProd = products.find((p) => p.id === o.productId);
+        const gstRate = matchedProd?.gstRate ?? 0;
+        const base = o.unitPrice * o.quantity;
+        return s + +(base + base * (gstRate / 100)).toFixed(2);
+      }, 0);
     const activeBase = selectedMonth === currentMonth ? baseMonthBill : 0;
     const billSoFar = activeBase + deliveredVal;
     const received = payments
@@ -41,17 +59,36 @@ export const BillsScreen: React.FC = () => {
     return { billSoFar, received, pending };
   }, [orders, payments, baseMonthBill, selectedMonth]);
 
-  const monthPayments = useMemo(
-    () => payments.filter((p) => p.date.startsWith(selectedMonth)),
-    [payments, selectedMonth]
-  );
+  const monthPayments = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return payments.filter((p) => {
+      if (!p.date.startsWith(selectedMonth)) return false;
+      if (q && !`${p.customerName} ${p.mode} ${p.note || ''}`.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [payments, selectedMonth, query]);
+
+  const monthFarmerPayments = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (farmerPayments || []).filter((p) => {
+      if (!p.date.startsWith(selectedMonth)) return false;
+      if (q && !`${p.farmerName} ${p.mode} ${p.note || ''}`.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [farmerPayments, selectedMonth, query]);
 
   const filteredCustomers = useMemo(() => {
     const q = query.trim().toLowerCase();
     return customers.filter((c) => {
       if (filter === 'due' && c.dueAmount <= 0) return false;
       if (filter === 'paid' && c.dueAmount > 0) return false;
-      if (q && !`${c.name} ${c.phone} ${c.address}`.toLowerCase().includes(q)) return false;
+      if (q && !`${c.name} ${c.phone} ${c.place || ''} ${c.address}`.toLowerCase().includes(q)) {
+        return false;
+      }
       return true;
     });
   }, [customers, filter, query]);
@@ -77,8 +114,16 @@ export const BillsScreen: React.FC = () => {
       <div className="sticky top-0 z-20 bg-[#F4F8F5]/95 backdrop-blur-sm px-4 pt-4 pb-2">
         <div className="flex items-center justify-between mb-3">
           <h1 className="text-[22px] font-bold text-slate-900 tracking-tight">Bills</h1>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <MonthPicker value={selectedMonth} onChange={setSelectedMonth} />
+            <button
+              type="button"
+              onClick={() => setShowAddPayModal(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#15803D] text-white text-[12px] font-bold shadow-sm cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Pay</span>
+            </button>
             <button
               type="button"
               onClick={() => setShowSearch((s) => !s)}
@@ -118,7 +163,8 @@ export const BillsScreen: React.FC = () => {
             { id: 'all', label: `All (${customers.length})` },
             { id: 'due', label: `Due (${customers.filter((c) => c.dueAmount > 0).length})` },
             { id: 'paid', label: 'Cleared' },
-            { id: 'payments', label: `Payments (${monthPayments.length})` },
+            { id: 'payments', label: `Received (${monthPayments.length})` },
+            { id: 'payouts', label: `Paid Farmers (${monthFarmerPayments.length})` },
           ].map((t) => (
             <button
               key={t.id}
@@ -161,7 +207,36 @@ export const BillsScreen: React.FC = () => {
         </div>
 
         {/* Payments History View */}
-        {filter === 'payments' ? (
+        {filter === 'payouts' ? (
+          monthFarmerPayments.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center">
+              <Wallet className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+              <p className="text-[14px] font-semibold text-slate-600">
+                No farmer payouts recorded in {selectedMonth}
+              </p>
+              <p className="text-[12.5px] text-slate-400 mt-1">
+                Tap + Pay above to record a payout to any purchasing customer.
+              </p>
+            </div>
+          ) : (
+            monthFarmerPayments.map((p) => (
+              <div
+                key={p.id}
+                className="bg-white rounded-2xl border border-slate-200/80 p-4 flex items-center justify-between"
+              >
+                <div>
+                  <p className="text-[15px] font-bold text-slate-800">{p.farmerName}</p>
+                  <p className="text-[12px] text-slate-400 mt-0.5">
+                    {p.date} • {p.mode} {p.note ? `• ${p.note}` : ''}
+                  </p>
+                </div>
+                <span className="text-[16px] font-extrabold text-amber-600">
+                  -{formatINR(p.amount)}
+                </span>
+              </div>
+            ))
+          )
+        ) : filter === 'payments' ? (
           monthPayments.length === 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center">
               <Wallet className="w-8 h-8 text-slate-300 mx-auto mb-2" />
@@ -343,6 +418,16 @@ export const BillsScreen: React.FC = () => {
           </form>
         </div>
       )}
+
+      <PaymentEntryModal
+        isOpen={showAddPayModal}
+        onClose={() => setShowAddPayModal(false)}
+        customers={customers}
+        purchasingCustomers={purchasingCustomers}
+        initialDirection={filter === 'payouts' ? 'farmer' : 'customer'}
+        onSaveCustomerPayment={recordPayment}
+        onSaveFarmerPayment={recordFarmerPayment}
+      />
     </div>
   );
 };

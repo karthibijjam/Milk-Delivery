@@ -4,6 +4,18 @@ export type ScheduleType = 'Morning' | 'Evening';
 
 export type SubscriptionFrequency = 'Daily' | 'Alternate' | 'Odd' | 'Even' | 'Custom';
 
+export interface CustomerSubscription {
+  id: string;
+  productId: string;
+  quantity: number;
+  schedule: ScheduleType;
+  routeId: string;
+  frequency: SubscriptionFrequency;
+  customDays?: number[]; // 0=Sun..6=Sat
+  startDate: string; // YYYY-MM-DD (effective from date)
+  paused: boolean;
+}
+
 export type MeasurementUnit = 'ml' | 'lit' | 'kg' | 'gm';
 
 export type DeliveryStatus =
@@ -40,6 +52,7 @@ export interface Customer {
   id: string;
   name: string;
   phone: string;
+  place?: string;
   address: string;
   routeId: string;
   schedule: ScheduleType;
@@ -48,6 +61,7 @@ export interface Customer {
   subscriptionFrequency?: SubscriptionFrequency;
   subscriptionDays?: number[];
   subscriptionStartDate?: string;
+  subscriptions?: CustomerSubscription[];
   dueAmount: number;
   advanceAmount: number;
   isOnVacation: boolean;
@@ -123,11 +137,23 @@ export interface MilkPurchase {
 
 export interface PurchasingCustomer {
   id: string;
+  farmerCode?: string;
   name: string;
   phone: string;
+  place?: string;
   address: string;
   milkType: 'Buffalo Milk' | 'Cow Milk' | 'Mixed Milk';
   defaultRate: number;
   schedule: ScheduleType;
   active: boolean;
+}
+
+export interface FarmerPaymentRecord {
+  id: string;
+  farmerId: string;
+  farmerName: string;
+  amount: number;
+  date: string;
+  mode: 'Cash' | 'UPI' | 'Bank';
+  note?: string;
 }

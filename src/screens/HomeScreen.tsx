@@ -16,6 +16,7 @@ import { formatINR, getCurrentMonthISO, getDateISO, getGreeting, pad2 } from '..
 import { DoodhLogo } from '../components/DoodhLogo';
 import { DateStepper } from '../components/DateStepper';
 import { MonthPicker } from '../components/MonthPicker';
+import { InstallAppBanner } from '../components/InstallAppBanner';
 
 export const HomeScreen: React.FC = () => {
   const {
@@ -24,7 +25,9 @@ export const HomeScreen: React.FC = () => {
     customers,
     orders,
     payments,
+    farmerPayments,
     purchases,
+    products,
     agents,
     baseMonthBill,
     setActiveTab,
@@ -64,7 +67,12 @@ export const HomeScreen: React.FC = () => {
           o.date.startsWith(selectedMonth) &&
           (paymentScope === 'All' || o.schedule === paymentScope)
       )
-      .reduce((sum, o) => sum + o.unitPrice * o.quantity, 0);
+      .reduce((sum, o) => {
+        const matchedProd = products.find((p) => p.id === o.productId);
+        const gstRate = matchedProd?.gstRate ?? 0;
+        const base = o.unitPrice * o.quantity;
+        return sum + +(base + base * (gstRate / 100)).toFixed(2);
+      }, 0);
 
     const scopeCustomerIds =
       paymentScope === 'All'
@@ -96,10 +104,17 @@ export const HomeScreen: React.FC = () => {
         (purchaseScope === 'All' || p.schedule === purchaseScope)
     );
     const totalPurchase = monthPurchases.reduce((s, p) => s + p.totalAmount, 0);
-    const paid = monthPurchases
+    const legacyPaid = monthPurchases
       .filter((p) => p.paymentStatus === 'Paid')
       .reduce((s, p) => s + p.totalAmount, 0);
-    const pending = Math.max(0, totalPurchase - paid);
+    const lumpPaid =
+      purchaseScope === 'All'
+        ? (farmerPayments || [])
+            .filter((fp) => fp.date.startsWith(purchaseMonth))
+            .reduce((s, fp) => s + fp.amount, 0)
+        : 0;
+    const paid = +(legacyPaid + lumpPaid).toFixed(2);
+    const pending = Math.max(0, +(totalPurchase - paid).toFixed(2));
     const totalLitres = monthPurchases.reduce((s, p) => s + p.quantityLitres, 0);
     const pendingRecords = monthPurchases.filter((p) => p.paymentStatus === 'Pending').length;
     const uniqueFarmers = new Set(monthPurchases.map((p) => p.farmerName.toLowerCase())).size;
@@ -292,6 +307,8 @@ export const HomeScreen: React.FC = () => {
       </header>
 
       <div className="px-4 space-y-5 mt-4">
+        <InstallAppBanner />
+
         {/* Part 1 Header: Sales */}
         <div className="flex items-center justify-between">
           <span className="text-[11px] font-bold uppercase tracking-widest text-[#15803D] bg-emerald-100/80 px-2.5 py-1 rounded-full">

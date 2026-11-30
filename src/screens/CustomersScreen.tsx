@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  ArrowUpDown,
+  FileSpreadsheet,
   MapPin,
   Moon,
   PauseCircle,
@@ -14,6 +16,8 @@ import {
 import { useApp } from '../context/AppContext';
 import { Customer, ScheduleType } from '../types';
 import { formatINR } from '../utils/format';
+import { getCustomerSubscriptions } from '../utils/subscription';
+import { CustomerExcelImportModal } from '../components/CustomerExcelImportModal';
 
 type CustFilter = 'all' | 'Morning' | 'Evening' | 'due' | 'advance' | 'vacation';
 
@@ -26,14 +30,16 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
     routes,
     orders,
     payments,
+    places,
     addCustomer,
     updateCustomer,
+    addPlace,
     quickGlanceFilter,
     setQuickGlanceFilter,
   } = useApp();
 
   const [filter, setFilter] = useState<CustFilter>('all');
-  const [showSearch, setShowSearch] = useState(false);
+  const [sortOrder, setSortOrder] = useState<'default' | 'az' | 'za'>('default');
   const [query, setQuery] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(60);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -66,10 +72,15 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
     }
   }, [customerId, customers, products]);
 
-  // Add form state (Name, Mobile Number, Address only)
+  // Add form state (Name*, Mobile Number*, Place, optional Address)
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [place, setPlace] = useState(places?.[0] || 'Bhadrachalam');
+  const [showNewPlace, setShowNewPlace] = useState(false);
+  const [newPlaceInput, setNewPlaceInput] = useState('');
   const [address, setAddress] = useState('');
+  const [showExcelImport, setShowExcelImport] = useState(false);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (quickGlanceFilter) {
@@ -80,23 +91,41 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
 
   const filteredCustomers = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return customers.filter((c) => {
-      if (filter === 'Morning' && (!c.productId || c.schedule !== 'Morning')) return false;
-      if (filter === 'Evening' && (!c.productId || c.schedule !== 'Evening')) return false;
+    const list = customers.filter((c) => {
+      if (
+        filter === 'Morning' &&
+        !getCustomerSubscriptions(c).some((s) => !s.paused && s.schedule === 'Morning')
+      ) {
+        return false;
+      }
+      if (
+        filter === 'Evening' &&
+        !getCustomerSubscriptions(c).some((s) => !s.paused && s.schedule === 'Evening')
+      ) {
+        return false;
+      }
       if (filter === 'due' && c.dueAmount <= 0) return false;
       if (filter === 'advance' && c.advanceAmount <= 0) return false;
       if (filter === 'vacation' && !c.isOnVacation) return false;
-      if (q && !`${c.name} ${c.phone} ${c.address}`.toLowerCase().includes(q)) return false;
+      if (q && !`${c.name} ${c.phone} ${c.place || ''} ${c.address}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [customers, filter, query]);
+    if (sortOrder === 'az') {
+      return [...list].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    if (sortOrder === 'za') {
+      return [...list].sort((a, b) => b.name.localeCompare(a.name));
+    }
+    return list;
+  }, [customers, filter, query, sortOrder]);
 
   const handleAddCustomer = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || !phone.trim()) return;
     addCustomer({
       name: name.trim(),
       phone: phone.trim(),
+      place: place || 'Bhadrachalam',
       address: address.trim(),
       routeId: '',
       schedule: 'Morning',
@@ -132,14 +161,14 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
               Selling Customers
             </h1>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setShowSearch((s) => !s)}
-              className="p-2 rounded-full text-slate-600 hover:bg-slate-200/60 cursor-pointer"
-              aria-label="Search customers"
+              onClick={() => setShowExcelImport(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-[12.5px] font-semibold hover:bg-slate-50 cursor-pointer"
             >
-              <Search className="w-5 h-5" />
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[#15803D]" />
+              <span>Excel</span>
             </button>
             <button
               type="button"
@@ -152,15 +181,16 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
           </div>
         </div>
 
-        {showSearch && (
-          <div className="mb-3 relative">
+        {/* Always-visible Search Bar + A-Z / Z-A Sort */}
+        <div className="mb-2.5 flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name, phone, or address..."
-              autoFocus
-              className="w-full bg-white border border-slate-200 rounded-xl pl-3.5 pr-9 py-2 text-[13.5px] focus:outline-none focus:border-[#15803D]"
+              placeholder="Search name, mobile, place..."
+              className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-8 py-2 text-[13.5px] focus:outline-none focus:border-[#15803D]"
             />
             {query && (
               <button
@@ -172,7 +202,25 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
               </button>
             )}
           </div>
-        )}
+          <button
+            type="button"
+            onClick={() =>
+              setSortOrder((prev) =>
+                prev === 'default' ? 'az' : prev === 'az' ? 'za' : 'default'
+              )
+            }
+            className={`shrink-0 inline-flex items-center gap-1 px-3 py-2 rounded-xl border text-[12.5px] font-bold cursor-pointer ${
+              sortOrder !== 'default'
+                ? 'bg-emerald-50 border-[#15803D] text-[#15803D]'
+                : 'bg-white border-slate-200 text-slate-700'
+            }`}
+          >
+            <ArrowUpDown className="w-3.5 h-3.5" />
+            <span>
+              {sortOrder === 'az' ? 'A → Z' : sortOrder === 'za' ? 'Z → A' : 'Sort'}
+            </span>
+          </button>
+        </div>
 
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
           {[
@@ -230,6 +278,12 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
                           </span>
                         )}
                       </div>
+                      {c.place && (
+                        <p className="text-[12px] font-semibold text-[#15803D] flex items-center gap-1 mt-0.5">
+                          <MapPin className="w-3 h-3" />
+                          <span>{c.place}</span>
+                        </p>
+                      )}
                       <p className="text-[12.5px] text-slate-500 mt-1 flex items-center gap-1.5">
                         {prod ? (
                           c.schedule === 'Morning' ? (
@@ -340,15 +394,69 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
               </div>
 
               <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[12px] font-semibold text-slate-500">
+                    Place
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPlace((s) => !s)}
+                    className="text-[11.5px] font-bold text-[#15803D] cursor-pointer"
+                  >
+                    {showNewPlace ? 'Cancel' : '+ Add New Place'}
+                  </button>
+                </div>
+                {showNewPlace ? (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newPlaceInput}
+                      onChange={(e) => setNewPlaceInput(e.target.value)}
+                      placeholder="Enter new place name"
+                      className="flex-1 border border-slate-200 rounded-xl px-3.5 py-2 text-[14px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clean = newPlaceInput.trim();
+                        if (!clean) return;
+                        addPlace(clean);
+                        setPlace(clean);
+                        setNewPlaceInput('');
+                        setShowNewPlace(false);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-[#15803D] text-white text-[13px] font-bold cursor-pointer"
+                    >
+                      Add
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    value={place}
+                    onChange={(e) => setPlace(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] bg-white focus:outline-none focus:border-[#15803D]"
+                  >
+                    {(places && places.length > 0
+                      ? places
+                      : ['Bhadrachalam', 'Sarapaka']
+                    ).map((pl) => (
+                      <option key={pl} value={pl}>
+                        {pl}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div>
                 <label className="block text-[12px] font-semibold text-slate-500 mb-1">
-                  Address *
+                  Address (Optional)
                 </label>
                 <textarea
                   rows={2}
-                  required
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
-                  placeholder="House no, street, landmark"
+                  placeholder="House no, street, landmark (optional)"
                   className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#15803D] resize-none"
                 />
               </div>
@@ -361,6 +469,46 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      <CustomerExcelImportModal
+        isOpen={showExcelImport}
+        onClose={() => setShowExcelImport(false)}
+        title="Import Selling Customers (Excel)"
+        templateFilename="selling-customers-template.xlsx"
+        onImport={(rows) => {
+          const allPlaces = places && places.length > 0 ? places : ['Bhadrachalam', 'Sarapaka'];
+          rows.forEach((r) => {
+            const rawPlace = r.place.trim();
+            const canonicalPlace =
+              allPlaces.find((p) => p.toLowerCase() === rawPlace.toLowerCase()) ||
+              rawPlace ||
+              'Bhadrachalam';
+            if (rawPlace) addPlace(canonicalPlace);
+            addCustomer({
+              name: r.name.trim(),
+              phone: r.phone.trim(),
+              place: canonicalPlace,
+              address: r.address.trim(),
+              routeId: '',
+              schedule: 'Morning',
+              productId: '',
+              quantity: 1,
+              dueAmount: 0,
+              advanceAmount: 0,
+              isOnVacation: false,
+              active: true,
+            });
+          });
+          setImportNotice(`Imported ${rows.length} selling customers from Excel.`);
+          setTimeout(() => setImportNotice(null), 4000);
+        }}
+      />
+
+      {importNotice && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 bg-slate-900 text-white px-4 py-2.5 rounded-full text-[12.5px] font-semibold shadow-lg">
+          {importNotice}
         </div>
       )}
 

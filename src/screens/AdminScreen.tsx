@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUpDown,
   Bell,
   Bike,
   Building2,
@@ -9,6 +10,7 @@ import {
   ChevronRight,
   Copy,
   FileBarChart2,
+  FileSpreadsheet,
   HelpCircle,
   IndianRupee,
   Languages,
@@ -16,6 +18,7 @@ import {
   Milk,
   Plus,
   Route as RouteIcon,
+  Search,
   Settings,
   ShoppingCart,
   Upload,
@@ -30,6 +33,7 @@ import { DoodhLogo } from '../components/DoodhLogo';
 import {
   AppUser,
   Customer,
+  CustomerSubscription,
   DeliveryAgent,
   MeasurementUnit,
   Product,
@@ -38,9 +42,15 @@ import {
   ScheduleType,
   UserRole,
 } from '../types';
-import { formatINR, getDateISO } from '../utils/format';
-import { formatSubscriptionFrequency } from '../utils/subscription';
+import { formatINR, formatMonthLabel, getDateISO } from '../utils/format';
+import { computeMonthlyLedger } from '../utils/ledger';
+import {
+  formatSingleSubscriptionFrequency,
+  getCustomerSubscriptions,
+} from '../utils/subscription';
 import { SubscriptionModal } from '../components/SubscriptionModal';
+import { PaymentEntryModal } from '../components/PaymentEntryModal';
+import { CustomerExcelImportModal } from '../components/CustomerExcelImportModal';
 
 type AdminSection =
   | 'profile'
@@ -112,8 +122,11 @@ export const AdminScreen: React.FC = () => {
     users,
     customers,
     purchasingCustomers,
+    places,
     purchases,
+    orders,
     payments,
+    farmerPayments,
     currentUser,
     session,
     updateProfile,
@@ -125,9 +138,12 @@ export const AdminScreen: React.FC = () => {
     updateAgent,
     addSpotOrder,
     togglePurchasePaid,
-    updateCustomer,
+    saveCustomerSubscriptions,
+    recordPayment,
+    recordFarmerPayment,
     addPurchasingCustomer,
     updatePurchasingCustomer,
+    addPlace,
     addUser,
     updateUser,
     updateOwnProfile,
@@ -216,7 +232,18 @@ export const AdminScreen: React.FC = () => {
   // Subscriptions modal state
   const [showSubModal, setShowSubModal] = useState(false);
   const [editingSubCustomer, setEditingSubCustomer] = useState<Customer | null>(null);
+  const [editingSubItem, setEditingSubItem] = useState<CustomerSubscription | null>(null);
+  const [isNewSub, setIsNewSub] = useState(false);
   const [subFilter, setSubFilter] = useState<'all' | 'active' | 'paused'>('all');
+  const [showAcctPayModal, setShowAcctPayModal] = useState(false);
+  const [pcFarmerCode, setPcFarmerCode] = useState('');
+  const [pcError, setPcError] = useState('');
+  const [pcPlace, setPcPlace] = useState(places?.[0] || 'Bhadrachalam');
+  const [showPcNewPlace, setShowPcNewPlace] = useState(false);
+  const [pcNewPlaceInput, setPcNewPlaceInput] = useState('');
+  const [showPcExcelImport, setShowPcExcelImport] = useState(false);
+  const [pcSearch, setPcSearch] = useState('');
+  const [pcSortOrder, setPcSortOrder] = useState<'default' | 'az' | 'za'>('default');
 
   // Spot Order state
   const [spotCustId, setSpotCustId] = useState(customers[0]?.id || '');
@@ -460,7 +487,7 @@ export const AdminScreen: React.FC = () => {
     agents: 'Delivery Boys',
     'spot-orders': 'Spot Orders',
     subscriptions: 'Subscriptions',
-    payments: 'Payments Received',
+    payments: 'Accounts & Month-wise Bills',
     'purchasing-customers': 'Purchasing Customers',
     notify: 'Notify Customers',
     settings: 'Settings',
@@ -697,10 +724,12 @@ export const AdminScreen: React.FC = () => {
               >
                 <span className="flex items-center gap-3 text-[15px] font-medium text-slate-800">
                   <IndianRupee className="w-4.5 h-4.5 text-slate-400" />
-                  <span>Payments Received</span>
+                  <span>Accounts & Month-wise Bills</span>
                 </span>
                 <div className="flex items-center gap-2">
-                  <span className="text-[12px] text-slate-400">{payments.length}</span>
+                  <span className="text-[12px] text-slate-400">
+                    {payments.length + (farmerPayments || []).length}
+                  </span>
                   <ChevronRight className="w-4.5 h-4.5 text-slate-400" />
                 </div>
               </button>
@@ -1435,9 +1464,12 @@ export const AdminScreen: React.FC = () => {
 
       {/* Sub-page: Subscriptions */}
       {activeSection === 'subscriptions' && (() => {
-        const filteredSubs = customers.filter((c) => {
-          if (subFilter === 'active') return !c.isOnVacation && Boolean(c.productId);
-          if (subFilter === 'paused') return c.isOnVacation;
+        const allSubEntries = customers.flatMap((c) =>
+          getCustomerSubscriptions(c).map((sub) => ({ customer: c, sub }))
+        );
+        const filteredEntries = allSubEntries.filter(({ sub }) => {
+          if (subFilter === 'active') return !sub.paused;
+          if (subFilter === 'paused') return sub.paused;
           return true;
         });
 
@@ -1465,26 +1497,29 @@ export const AdminScreen: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setEditingSubCustomer(null);
+                  setEditingSubItem(null);
+                  setIsNewSub(true);
                   setShowSubModal(true);
                 }}
                 disabled={customers.length === 0}
                 className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full bg-[#15803D] text-white text-[12px] font-bold shadow-sm disabled:opacity-50 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Add / Manage</span>
+                <span>Add Subscription</span>
               </button>
             </div>
 
-            {filteredSubs.length === 0 ? (
+            {filteredEntries.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-[13.5px] text-slate-400">
                 No customer subscriptions match this filter.
               </div>
             ) : (
-              filteredSubs.map((c) => {
-                const prod = products.find((p) => p.id === c.productId);
+              filteredEntries.map(({ customer: c, sub }) => {
+                const prod = products.find((p) => p.id === sub.productId);
+                const route = routes.find((r) => r.id === sub.routeId);
                 return (
                   <div
-                    key={c.id}
+                    key={`${c.id}-${sub.id}`}
                     className="bg-white rounded-2xl border border-slate-200/80 p-4 flex items-center justify-between gap-3"
                   >
                     <div
@@ -1495,34 +1530,47 @@ export const AdminScreen: React.FC = () => {
                         {c.name}
                       </p>
                       <p className="text-[12.5px] text-slate-500 mt-0.5">
-                        {c.schedule} •{' '}
-                        {prod ? `${prod.name} (${prod.unit}) × ${c.quantity}` : 'No product'}
+                        {sub.schedule}
+                        {route ? ` (${route.name})` : ''} •{' '}
+                        {prod ? `${prod.name} (${prod.unit}) × ${sub.quantity}` : 'No product'}
                       </p>
-                      <span className="inline-block mt-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                        {formatSubscriptionFrequency(c)}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                        <span className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                          {formatSingleSubscriptionFrequency(sub)}
+                        </span>
+                        <span className="text-[10.5px] text-slate-400">
+                          From {sub.startDate}
+                        </span>
+                      </div>
                     </div>
                     <div className="flex flex-col items-end gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => updateCustomer({ ...c, isOnVacation: !c.isOnVacation })}
+                        onClick={() => {
+                          const updatedSubs = getCustomerSubscriptions(c).map((s) =>
+                            s.id === sub.id ? { ...s, paused: !s.paused } : s
+                          );
+                          saveCustomerSubscriptions(c.id, updatedSubs, getDateISO(0));
+                        }}
                         className={`px-3 py-1 rounded-full text-[11.5px] font-semibold cursor-pointer ${
-                          c.isOnVacation
+                          sub.paused
                             ? 'bg-amber-50 text-amber-700 border border-amber-200'
                             : 'bg-emerald-50 text-[#15803D] border border-emerald-200'
                         }`}
                       >
-                        {c.isOnVacation ? 'Paused' : 'Active'}
+                        {sub.paused ? 'Paused' : 'Active'}
                       </button>
                       <button
                         type="button"
                         onClick={() => {
                           setEditingSubCustomer(c);
+                          setEditingSubItem(sub);
+                          setIsNewSub(false);
                           setShowSubModal(true);
                         }}
                         className="text-[11.5px] font-bold text-[#15803D] hover:underline cursor-pointer"
                       >
-                        Edit Schedule
+                        Edit / Change
                       </button>
                     </div>
                   </div>
@@ -1535,77 +1583,342 @@ export const AdminScreen: React.FC = () => {
               onClose={() => {
                 setShowSubModal(false);
                 setEditingSubCustomer(null);
+                setEditingSubItem(null);
+                setIsNewSub(false);
               }}
               customers={customers}
               products={products}
               routes={routes}
               initialCustomer={editingSubCustomer}
-              onSave={(updated) => updateCustomer(updated)}
+              editingSubscription={editingSubItem}
+              isNewSubscription={isNewSub}
+              onSaveSubscriptions={saveCustomerSubscriptions}
             />
           </div>
         );
       })()}
 
-      {/* Sub-page: Payments Received */}
-      {activeSection === 'payments' && (
-        <div className="px-4 mt-2 space-y-2.5">
-          {payments.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-[13.5px] text-slate-400">
-              No payments received yet.
-            </div>
-          ) : (
-            payments.map((p) => (
-              <div
-                key={p.id}
-                className="bg-white rounded-2xl border border-slate-200/80 p-4 flex items-center justify-between"
-              >
-                <div>
-                  <p className="text-[15px] font-bold text-slate-800">{p.customerName}</p>
-                  <p className="text-[12px] text-slate-400 mt-0.5">
-                    {p.date} • {p.mode} {p.note ? `• ${p.note}` : ''}
-                  </p>
-                </div>
-                <span className="text-[16px] font-extrabold text-emerald-600">
-                  +{formatINR(p.amount)}
-                </span>
+      {/* Sub-page: Accounts & Month-wise Bills */}
+      {activeSection === 'payments' && (() => {
+        const salesCharges = orders
+          .filter((o) => o.status === 'Delivered')
+          .map((o) => {
+            const matchedProd = products.find((p) => p.id === o.productId);
+            const gstRate = matchedProd?.gstRate ?? 0;
+            const base = o.unitPrice * o.quantity;
+            return { date: o.date, amount: +(base + base * (gstRate / 100)).toFixed(2) };
+          });
+        const salesSummary = computeMonthlyLedger(
+          salesCharges,
+          payments.map((p) => ({ date: p.date, amount: p.amount }))
+        );
+
+        const allFarmerPays = [
+          ...(farmerPayments || []).map((p) => ({
+            id: p.id,
+            date: p.date,
+            amount: p.amount,
+            party: p.farmerName,
+            mode: p.mode,
+            note: p.note,
+            direction: 'out' as const,
+          })),
+          ...purchases
+            .filter((p) => p.paymentStatus === 'Paid')
+            .map((p) => ({
+              id: `legacy-${p.id}`,
+              date: p.date,
+              amount: p.totalAmount,
+              party: p.farmerName,
+              mode: 'Paid',
+              note: `${p.milkType} (${p.quantityLitres} L)`,
+              direction: 'out' as const,
+            })),
+        ];
+
+        const purchaseSummary = computeMonthlyLedger(
+          purchases.map((p) => ({ date: p.date, amount: p.totalAmount })),
+          allFarmerPays.map((p) => ({ date: p.date, amount: p.amount }))
+        );
+
+        const allMonths = Array.from(
+          new Set([
+            ...salesSummary.months.map((m) => m.monthISO),
+            ...purchaseSummary.months.map((m) => m.monthISO),
+          ])
+        ).sort((a, b) => (a < b ? 1 : -1));
+
+        const recentTx = [
+          ...payments.map((p) => ({
+            id: p.id,
+            date: p.date,
+            amount: p.amount,
+            party: p.customerName,
+            mode: p.mode,
+            note: p.note,
+            direction: 'in' as const,
+          })),
+          ...allFarmerPays,
+        ].sort((a, b) => (a.date < b.date ? 1 : -1));
+
+        return (
+          <div className="px-4 mt-2 space-y-3">
+            {/* Top Summary Cards */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="bg-white rounded-2xl border border-emerald-200/80 p-3.5">
+                <p className="text-[10.5px] font-bold uppercase tracking-wider text-[#15803D]">
+                  Sales Receivable
+                </p>
+                <p className="text-[18px] font-extrabold text-slate-900 mt-1">
+                  {formatINR(salesSummary.totalBilled)}
+                </p>
+                <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+                  Rec: {formatINR(salesSummary.totalPaid)} • Due: {formatINR(salesSummary.totalDue)}
+                </p>
               </div>
-            ))
-          )}
-        </div>
-      )}
+              <div className="bg-white rounded-2xl border border-amber-200/80 p-3.5">
+                <p className="text-[10.5px] font-bold uppercase tracking-wider text-amber-700">
+                  Farmer Payable
+                </p>
+                <p className="text-[18px] font-extrabold text-slate-900 mt-1">
+                  {formatINR(purchaseSummary.totalBilled)}
+                </p>
+                <p className="text-[11px] text-amber-700 font-semibold mt-0.5">
+                  Paid: {formatINR(purchaseSummary.totalPaid)} • Due: {formatINR(purchaseSummary.totalDue)}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowAcctPayModal(true)}
+              className="w-full py-3 rounded-2xl bg-[#15803D] hover:bg-[#166534] text-white text-[13.5px] font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Record Payment / Payout</span>
+            </button>
+
+            {/* Month-wise Bills Tracker */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-slate-100">
+                <p className="text-[12.5px] font-bold text-slate-800">
+                  Month-wise Bills ({allMonths.length} months)
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Sales & Purchase billing status across every month
+                </p>
+              </div>
+
+              {allMonths.length === 0 ? (
+                <p className="p-6 text-center text-[13px] text-slate-400">
+                  No monthly bills recorded yet.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {allMonths.map((monthISO) => {
+                    const sm = salesSummary.months.find((m) => m.monthISO === monthISO);
+                    const pm = purchaseSummary.months.find((m) => m.monthISO === monthISO);
+                    return (
+                      <div key={monthISO} className="p-3.5 space-y-2">
+                        <p className="text-[14px] font-bold text-slate-900">
+                          {formatMonthLabel(monthISO)}
+                        </p>
+                        <div className="grid grid-cols-2 gap-2.5 text-[11.5px]">
+                          <div className="rounded-xl bg-emerald-50/70 border border-emerald-100 p-2.5">
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="font-bold text-[#15803D]">Sales</span>
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white text-slate-700">
+                                {sm?.status || '—'}
+                              </span>
+                            </div>
+                            <p className="text-slate-600">
+                              Billed: <strong>{formatINR(sm?.billed || 0)}</strong>
+                            </p>
+                            <p className="text-emerald-700">
+                              Paid: <strong>{formatINR(sm?.allocatedPaid || 0)}</strong>
+                            </p>
+                            <p className="text-rose-600">
+                              Due: <strong>{formatINR(sm?.closingDue || 0)}</strong>
+                            </p>
+                          </div>
+
+                          <div className="rounded-xl bg-amber-50/70 border border-amber-100 p-2.5">
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="font-bold text-amber-800">Purchase</span>
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white text-slate-700">
+                                {pm?.status || '—'}
+                              </span>
+                            </div>
+                            <p className="text-slate-600">
+                              Procured: <strong>{formatINR(pm?.billed || 0)}</strong>
+                            </p>
+                            <p className="text-emerald-700">
+                              Paid: <strong>{formatINR(pm?.allocatedPaid || 0)}</strong>
+                            </p>
+                            <p className="text-amber-700">
+                              Payable: <strong>{formatINR(pm?.closingDue || 0)}</strong>
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Recent Payments & Payouts */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-slate-100">
+                <p className="text-[12.5px] font-bold text-slate-800">
+                  Recent Transactions ({recentTx.length})
+                </p>
+              </div>
+              {recentTx.length === 0 ? (
+                <p className="p-6 text-center text-[13px] text-slate-400">
+                  No payments or payouts recorded yet.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {recentTx.slice(0, 40).map((tx) => (
+                    <div
+                      key={tx.id}
+                      className="px-4 py-3 flex items-center justify-between"
+                    >
+                      <div>
+                        <p className="text-[14px] font-bold text-slate-800">{tx.party}</p>
+                        <p className="text-[11.5px] text-slate-400">
+                          {tx.date} • {tx.mode} {tx.note ? `• ${tx.note}` : ''}
+                        </p>
+                      </div>
+                      <span
+                        className={`text-[15px] font-extrabold ${
+                          tx.direction === 'in' ? 'text-emerald-600' : 'text-amber-600'
+                        }`}
+                      >
+                        {tx.direction === 'in' ? '+' : '-'}
+                        {formatINR(tx.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <PaymentEntryModal
+              isOpen={showAcctPayModal}
+              onClose={() => setShowAcctPayModal(false)}
+              customers={customers}
+              purchasingCustomers={purchasingCustomers}
+              onSaveCustomerPayment={recordPayment}
+              onSaveFarmerPayment={recordFarmerPayment}
+            />
+          </div>
+        );
+      })()}
 
       {/* Sub-page: Purchasing Customers (Farmers / Milk Suppliers) */}
-      {activeSection === 'purchasing-customers' && (
+      {activeSection === 'purchasing-customers' && (() => {
+        const q = pcSearch.trim().toLowerCase();
+        const filteredPc = purchasingCustomers.filter((pc) => {
+          if (!q) return true;
+          return `${pc.farmerCode || ''} ${pc.name} ${pc.phone} ${pc.place || ''} ${pc.address}`
+            .toLowerCase()
+            .includes(q);
+        });
+        const sortedPc =
+          pcSortOrder === 'az'
+            ? [...filteredPc].sort((a, b) => a.name.localeCompare(b.name))
+            : pcSortOrder === 'za'
+            ? [...filteredPc].sort((a, b) => b.name.localeCompare(a.name))
+            : filteredPc;
+
+        return (
         <div className="px-4 mt-2">
           <section className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-[0_1px_3px_rgba(15,23,42,0.02)]">
             <div className="flex items-center justify-between mb-3">
               <p className="text-[13px] font-semibold text-slate-500">
-                {purchasingCustomers.length} Farmers / Suppliers
+                {sortedPc.length} Farmers / Suppliers
               </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPcExcelImport(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-[12px] font-semibold text-slate-700 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-[#15803D]" /> Excel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddPurchCust(true)}
+                  className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#15803D] cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" /> Add Farmer
+                </button>
+              </div>
+            </div>
+
+            {/* Search Bar + A-Z / Z-A Sort */}
+            <div className="mb-3 flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={pcSearch}
+                  onChange={(e) => setPcSearch(e.target.value)}
+                  placeholder="Search ID, name, mobile, place..."
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-8 py-2 text-[13px] focus:outline-none focus:border-[#15803D]"
+                />
+                {pcSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setPcSearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
-                onClick={() => setShowAddPurchCust(true)}
-                className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#15803D] cursor-pointer"
+                onClick={() =>
+                  setPcSortOrder((prev) =>
+                    prev === 'default' ? 'az' : prev === 'az' ? 'za' : 'default'
+                  )
+                }
+                className={`shrink-0 inline-flex items-center gap-1 px-3 py-2 rounded-xl border text-[12px] font-bold cursor-pointer ${
+                  pcSortOrder !== 'default'
+                    ? 'bg-emerald-50 border-[#15803D] text-[#15803D]'
+                    : 'bg-white border-slate-200 text-slate-700'
+                }`}
               >
-                <Plus className="w-4 h-4" /> Add Farmer
+                <ArrowUpDown className="w-3.5 h-3.5" />
+                <span>
+                  {pcSortOrder === 'az' ? 'A → Z' : pcSortOrder === 'za' ? 'Z → A' : 'Sort'}
+                </span>
               </button>
             </div>
+
             <div className="divide-y divide-slate-100">
-              {purchasingCustomers.length === 0 ? (
+              {sortedPc.length === 0 ? (
                 <p className="text-[13px] text-slate-400 py-6 text-center">
-                  No purchasing customers (farmers) added yet.
+                  No purchasing customers match your search.
                 </p>
               ) : (
-                purchasingCustomers.map((pc) => {
+                sortedPc.map((pc) => {
                   const farmerPurchases = purchases.filter(
                     (p) =>
                       p.farmerId === pc.id ||
                       p.farmerName.toLowerCase() === pc.name.toLowerCase()
                   );
-                  const pendingAmt = farmerPurchases
-                    .filter((p) => p.paymentStatus === 'Pending')
-                    .reduce((s, p) => s + p.totalAmount, 0);
                   const lifetimeAmt = farmerPurchases.reduce((s, p) => s + p.totalAmount, 0);
+                  const legacyPaid = farmerPurchases
+                    .filter((p) => p.paymentStatus === 'Paid')
+                    .reduce((s, p) => s + p.totalAmount, 0);
+                  const lumpPaid = (farmerPayments || [])
+                    .filter((fp) => fp.farmerId === pc.id)
+                    .reduce((s, fp) => s + fp.amount, 0);
+                  const pendingAmt = Math.max(0, +(lifetimeAmt - legacyPaid - lumpPaid).toFixed(2));
 
                   return (
                     <div
@@ -1614,9 +1927,21 @@ export const AdminScreen: React.FC = () => {
                       className="py-3 flex items-center justify-between gap-2 cursor-pointer hover:bg-slate-50/70 px-1 rounded-xl"
                     >
                       <div className="min-w-0">
-                        <p className="text-[14.5px] font-semibold text-slate-800 truncate">
-                          {pc.name}
-                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-[14.5px] font-semibold text-slate-800 truncate">
+                            {pc.name}
+                          </p>
+                          {pc.farmerCode && (
+                            <span className="shrink-0 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[#15803D] text-[10.5px] font-bold">
+                              #{pc.farmerCode}
+                            </span>
+                          )}
+                        </div>
+                        {pc.place && (
+                          <p className="text-[11.5px] font-semibold text-[#15803D] truncate">
+                            {pc.place}
+                          </p>
+                        )}
                         <p className="text-[12px] text-slate-400 mt-0.5 truncate">
                           {pc.phone || 'No mobile'} {pc.address ? `• ${pc.address}` : ''}
                         </p>
@@ -1642,7 +1967,8 @@ export const AdminScreen: React.FC = () => {
             </div>
           </section>
         </div>
-      )}
+        );
+      })()}
 
       {/* Sub-page: Notify Customers */}
       {activeSection === 'notify' && (() => {
@@ -2225,19 +2551,32 @@ export const AdminScreen: React.FC = () => {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!pcName.trim()) return;
+              setPcError('');
+              if (!pcName.trim() || !pcPhone.trim()) return;
+              const cleanCode = pcFarmerCode.trim();
+              if (cleanCode) {
+                const dup = purchasingCustomers.find((x) => x.farmerCode === cleanCode);
+                if (dup) {
+                  setPcError(`Unique Farmer ID #${cleanCode} is already assigned to ${dup.name}.`);
+                  return;
+                }
+              }
               addPurchasingCustomer({
+                farmerCode: cleanCode || undefined,
                 name: pcName.trim(),
                 phone: pcPhone.trim(),
+                place: pcPlace || 'Bhadrachalam',
                 address: pcAddress.trim(),
                 milkType: 'Buffalo Milk',
                 defaultRate: 0,
                 schedule: 'Morning',
                 active: true,
               });
+              setPcFarmerCode('');
               setPcName('');
               setPcPhone('');
               setPcAddress('');
+              setPcError('');
               setShowAddPurchCust(false);
             }}
             onClick={(e) => e.stopPropagation()}
@@ -2257,6 +2596,25 @@ export const AdminScreen: React.FC = () => {
               </button>
             </div>
             <div className="space-y-3">
+              {pcError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[12.5px] font-semibold text-rose-700">
+                  {pcError}
+                </div>
+              )}
+              <div>
+                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                  Unique Farmer ID (Numeric)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  value={pcFarmerCode}
+                  onChange={(e) => setPcFarmerCode(e.target.value.replace(/[^0-9]/g, ''))}
+                  placeholder="e.g. 101"
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] font-semibold"
+                />
+              </div>
               <div>
                 <label className="block text-[12px] font-semibold text-slate-500 mb-1">
                   Name *
@@ -2284,15 +2642,69 @@ export const AdminScreen: React.FC = () => {
                 />
               </div>
               <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[12px] font-semibold text-slate-500">
+                    Place
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowPcNewPlace((s) => !s)}
+                    className="text-[11.5px] font-bold text-[#15803D] cursor-pointer"
+                  >
+                    {showPcNewPlace ? 'Cancel' : '+ Add New Place'}
+                  </button>
+                </div>
+                {showPcNewPlace ? (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={pcNewPlaceInput}
+                      onChange={(e) => setPcNewPlaceInput(e.target.value)}
+                      placeholder="Enter new place name"
+                      className="flex-1 border border-slate-200 rounded-xl px-3.5 py-2 text-[14px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clean = pcNewPlaceInput.trim();
+                        if (!clean) return;
+                        addPlace(clean);
+                        setPcPlace(clean);
+                        setPcNewPlaceInput('');
+                        setShowPcNewPlace(false);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-[#15803D] text-white text-[13px] font-bold cursor-pointer"
+                    >
+                      Add
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    value={pcPlace}
+                    onChange={(e) => setPcPlace(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] bg-white"
+                  >
+                    {(places && places.length > 0
+                      ? places
+                      : ['Bhadrachalam', 'Sarapaka']
+                    ).map((pl) => (
+                      <option key={pl} value={pl}>
+                        {pl}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div>
                 <label className="block text-[12px] font-semibold text-slate-500 mb-1">
-                  Address *
+                  Address (Optional)
                 </label>
                 <textarea
                   rows={2}
-                  required
                   value={pcAddress}
                   onChange={(e) => setPcAddress(e.target.value)}
-                  placeholder="Village / Address"
+                  placeholder="Village / Address (optional)"
                   className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] resize-none"
                 />
               </div>
@@ -2306,6 +2718,49 @@ export const AdminScreen: React.FC = () => {
           </form>
         </div>
       )}
+
+      <CustomerExcelImportModal
+        isOpen={showPcExcelImport}
+        onClose={() => setShowPcExcelImport(false)}
+        title="Import Purchasing Customers (Excel)"
+        templateFilename="purchasing-customers-template.xlsx"
+        includeFarmerCode
+        onImport={(rows) => {
+          const allPlaces = places && places.length > 0 ? places : ['Bhadrachalam', 'Sarapaka'];
+          const seenCodes = new Set(
+            purchasingCustomers
+              .map((pc) => pc.farmerCode)
+              .filter((code): code is string => Boolean(code))
+          );
+          rows.forEach((r) => {
+            const rawPlace = r.place.trim();
+            const canonicalPlace =
+              allPlaces.find((p) => p.toLowerCase() === rawPlace.toLowerCase()) ||
+              rawPlace ||
+              'Bhadrachalam';
+            if (rawPlace) addPlace(canonicalPlace);
+
+            let validCode = r.farmerCode?.trim() || undefined;
+            if (validCode && seenCodes.has(validCode)) {
+              validCode = undefined;
+            } else if (validCode) {
+              seenCodes.add(validCode);
+            }
+
+            addPurchasingCustomer({
+              farmerCode: validCode,
+              name: r.name.trim(),
+              phone: r.phone.trim(),
+              place: canonicalPlace,
+              address: r.address.trim(),
+              milkType: 'Buffalo Milk',
+              defaultRate: 0,
+              schedule: 'Morning',
+              active: true,
+            });
+          });
+        }}
+      />
 
       {/* Purchasing Customer Profile Modal */}
       {selectedPurchCust && (() => {

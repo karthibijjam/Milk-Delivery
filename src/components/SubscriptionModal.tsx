@@ -1,8 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { CalendarClock, Moon, Sun, X } from 'lucide-react';
-import { Customer, Product, Route, ScheduleType, SubscriptionFrequency } from '../types';
+import { CalendarClock, Moon, Sun, Trash2, X } from 'lucide-react';
+import {
+  Customer,
+  CustomerSubscription,
+  Product,
+  Route,
+  ScheduleType,
+  SubscriptionFrequency,
+} from '../types';
 import { formatINR, getDateISO } from '../utils/format';
-import { SUBSCRIPTION_FREQUENCY_OPTIONS, WEEKDAY_LABELS } from '../utils/subscription';
+import {
+  getCustomerSubscriptions,
+  SUBSCRIPTION_FREQUENCY_OPTIONS,
+  WEEKDAY_LABELS,
+} from '../utils/subscription';
 
 interface SubscriptionModalProps {
   isOpen: boolean;
@@ -11,7 +22,13 @@ interface SubscriptionModalProps {
   products: Product[];
   routes: Route[];
   initialCustomer?: Customer | null;
-  onSave: (updatedCustomer: Customer) => void;
+  editingSubscription?: CustomerSubscription | null;
+  isNewSubscription?: boolean;
+  onSaveSubscriptions: (
+    customerId: string,
+    subscriptions: CustomerSubscription[],
+    effectiveFromDate: string
+  ) => void;
 }
 
 export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
@@ -21,7 +38,9 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
   products,
   routes,
   initialCustomer,
-  onSave,
+  editingSubscription,
+  isNewSubscription = false,
+  onSaveSubscriptions,
 }) => {
   const activeProducts = products.filter((p) => p.active);
 
@@ -32,33 +51,46 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
   const [routeId, setRouteId] = useState('');
   const [frequency, setFrequency] = useState<SubscriptionFrequency>('Daily');
   const [customDays, setCustomDays] = useState<number[]>([1, 3, 5]);
-  const [startDate, setStartDate] = useState(getDateISO(0));
+  const [effectiveDate, setEffectiveDate] = useState(getDateISO(0));
   const [isPaused, setIsPaused] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     const targetCust = initialCustomer || customers[0] || null;
-    if (targetCust) {
-      setSelectedCustomerId(targetCust.id);
-      setProductId(targetCust.productId || activeProducts[0]?.id || '');
-      setQuantity(Math.max(1, targetCust.quantity || 1));
-      setSchedule(targetCust.schedule || 'Morning');
+    if (!targetCust) return;
+
+    setSelectedCustomerId(targetCust.id);
+    if (editingSubscription && !isNewSubscription) {
+      setProductId(editingSubscription.productId || activeProducts[0]?.id || '');
+      setQuantity(Math.max(1, editingSubscription.quantity || 1));
+      setSchedule(editingSubscription.schedule || 'Morning');
       setRouteId(
-        targetCust.routeId ||
-          routes.find((r) => r.schedule === (targetCust.schedule || 'Morning'))?.id ||
+        editingSubscription.routeId ||
+          routes.find((r) => r.schedule === (editingSubscription.schedule || 'Morning'))?.id ||
           routes[0]?.id ||
           ''
       );
-      setFrequency(targetCust.subscriptionFrequency || 'Daily');
+      setFrequency(editingSubscription.frequency || 'Daily');
       setCustomDays(
-        targetCust.subscriptionDays && targetCust.subscriptionDays.length > 0
-          ? targetCust.subscriptionDays
+        editingSubscription.customDays && editingSubscription.customDays.length > 0
+          ? editingSubscription.customDays
           : [1, 3, 5]
       );
-      setStartDate(targetCust.subscriptionStartDate || getDateISO(0));
-      setIsPaused(Boolean(targetCust.isOnVacation));
+      setEffectiveDate(getDateISO(0));
+      setIsPaused(Boolean(editingSubscription.paused));
+    } else {
+      setProductId(activeProducts[0]?.id || '');
+      setQuantity(1);
+      setSchedule('Morning');
+      setRouteId(
+        routes.find((r) => r.schedule === 'Morning')?.id || routes[0]?.id || ''
+      );
+      setFrequency('Daily');
+      setCustomDays([1, 3, 5]);
+      setEffectiveDate(getDateISO(0));
+      setIsPaused(false);
     }
-  }, [isOpen, initialCustomer]);
+  }, [isOpen, initialCustomer, editingSubscription, isNewSubscription]);
 
   if (!isOpen) return null;
 
@@ -88,18 +120,38 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
       routes.find((r) => r.schedule === schedule) ||
       routes[0];
 
-    onSave({
-      ...currentCustomer,
+    const existingSubs = getCustomerSubscriptions(currentCustomer);
+    const nextSub: CustomerSubscription = {
+      id:
+        editingSubscription && !isNewSubscription
+          ? editingSubscription.id
+          : existingSubs.length === 0
+          ? 'primary'
+          : `sub-${Date.now()}`,
       productId,
       quantity: Math.max(1, quantity),
       schedule,
-      routeId: resolvedRoute?.id || currentCustomer.routeId,
-      subscriptionFrequency: frequency,
-      subscriptionDays: frequency === 'Custom' ? customDays : [],
-      subscriptionStartDate: frequency === 'Alternate' ? startDate : currentCustomer.subscriptionStartDate,
-      isOnVacation: isPaused,
-      active: true,
-    });
+      routeId: resolvedRoute?.id || '',
+      frequency,
+      customDays: frequency === 'Custom' ? customDays : [],
+      startDate: effectiveDate || getDateISO(0),
+      paused: isPaused,
+    };
+
+    const nextSubs =
+      editingSubscription && !isNewSubscription
+        ? existingSubs.map((s) => (s.id === editingSubscription.id ? nextSub : s))
+        : [...existingSubs, nextSub];
+
+    onSaveSubscriptions(currentCustomer.id, nextSubs, effectiveDate || getDateISO(0));
+    onClose();
+  };
+
+  const handleDelete = () => {
+    if (!currentCustomer || !editingSubscription) return;
+    const existingSubs = getCustomerSubscriptions(currentCustomer);
+    const nextSubs = existingSubs.filter((s) => s.id !== editingSubscription.id);
+    onSaveSubscriptions(currentCustomer.id, nextSubs, getDateISO(0));
     onClose();
   };
 
@@ -110,7 +162,9 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
           <div className="flex items-center gap-2">
             <CalendarClock className="w-5 h-5 text-[#15803D]" />
             <h3 className="text-[17px] font-bold text-slate-900">
-              {initialCustomer ? 'Manage Subscription' : 'Add / Manage Subscription'}
+              {isNewSubscription || !editingSubscription
+                ? 'Add New Subscription'
+                : 'Change / Manage Subscription'}
             </h3>
           </div>
           <button
@@ -138,23 +192,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
               </label>
               <select
                 value={selectedCustomerId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setSelectedCustomerId(nextId);
-                  const found = customers.find((c) => c.id === nextId);
-                  if (found) {
-                    setProductId(found.productId || activeProducts[0]?.id || '');
-                    setQuantity(Math.max(1, found.quantity || 1));
-                    setSchedule(found.schedule || 'Morning');
-                    setRouteId(found.routeId || '');
-                    setFrequency(found.subscriptionFrequency || 'Daily');
-                    setCustomDays(
-                      found.subscriptionDays?.length ? found.subscriptionDays : [1, 3, 5]
-                    );
-                    setStartDate(found.subscriptionStartDate || getDateISO(0));
-                    setIsPaused(Boolean(found.isOnVacation));
-                  }
-                }}
+                onChange={(e) => setSelectedCustomerId(e.target.value)}
                 className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] bg-white"
               >
                 {customers.map((c) => (
@@ -204,7 +242,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
           {/* Route Slot: Morning / Evening */}
           <div>
             <label className="block text-[12px] font-semibold text-slate-500 mb-1">
-              Delivery Route / Slot *
+              Delivery Route (Morning / Evening) *
             </label>
             <div className="grid grid-cols-2 gap-2">
               {(['Morning', 'Evening'] as ScheduleType[]).map((slot) => (
@@ -242,6 +280,20 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
             )}
           </div>
 
+          {/* Effective From Date */}
+          <div>
+            <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+              Effective From Date (Applies from this date) *
+            </label>
+            <input
+              type="date"
+              required
+              value={effectiveDate}
+              onChange={(e) => setEffectiveDate(e.target.value)}
+              className="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-[13.5px]"
+            />
+          </div>
+
           {/* Subscription Frequency */}
           <div>
             <label className="block text-[12px] font-semibold text-slate-500 mb-1.5">
@@ -264,20 +316,6 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
                 </button>
               ))}
             </div>
-
-            {frequency === 'Alternate' && (
-              <div className="mt-2.5">
-                <label className="block text-[11.5px] font-semibold text-slate-500 mb-1">
-                  Start Date (Alternate Day Anchor)
-                </label>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px]"
-                />
-              </div>
-            )}
 
             {frequency === 'Custom' && (
               <div className="mt-2.5">
@@ -333,13 +371,27 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
             </button>
           </div>
 
-          <button
-            type="submit"
-            disabled={!productId || (frequency === 'Custom' && customDays.length === 0)}
-            className="w-full py-3 rounded-xl bg-[#15803D] disabled:opacity-50 text-white text-[14px] font-bold cursor-pointer"
-          >
-            Save Subscription
-          </button>
+          <div className="flex items-center gap-2 pt-1">
+            {editingSubscription && !isNewSubscription && (
+              <button
+                type="button"
+                onClick={handleDelete}
+                className="px-4 py-3 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 text-[13px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Remove</span>
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={!productId || (frequency === 'Custom' && customDays.length === 0)}
+              className="flex-1 py-3 rounded-xl bg-[#15803D] disabled:opacity-50 text-white text-[14px] font-bold cursor-pointer"
+            >
+              {isNewSubscription || !editingSubscription
+                ? 'Create Subscription'
+                : 'Save Changes'}
+            </button>
+          </div>
         </form>
       </div>
     </div>

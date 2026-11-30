@@ -34,6 +34,7 @@ function formatPurchaseQty(baseLitres: number): string {
 export const PurchaseScreen: React.FC = () => {
   const {
     purchases,
+    farmerPayments,
     purchasingCustomers,
     addPurchase,
     updatePurchase,
@@ -80,12 +81,25 @@ export const PurchaseScreen: React.FC = () => {
   const summary = useMemo(() => {
     const totalLitres = dayPurchases.reduce((s, p) => s + p.quantityLitres, 0);
     const totalAmount = dayPurchases.reduce((s, p) => s + p.totalAmount, 0);
-    const paidAmount = dayPurchases
+    const legacyPaid = dayPurchases
       .filter((p) => p.paymentStatus === 'Paid')
       .reduce((s, p) => s + p.totalAmount, 0);
-    const pendingAmount = Math.max(0, totalAmount - paidAmount);
+    const lumpPaid =
+      slotFilter === 'All' && !query.trim()
+        ? (farmerPayments || [])
+            .filter((fp) =>
+              viewScope === 'day'
+                ? fp.date === selectedDateISO
+                : fp.date.startsWith(selectedMonthISO)
+            )
+            .reduce((s, fp) => s + fp.amount, 0)
+        : 0;
+    const rawPaid = +(legacyPaid + lumpPaid).toFixed(2);
+    const paidAmount =
+      viewScope === 'day' ? Math.min(totalAmount, rawPaid) : rawPaid;
+    const pendingAmount = Math.max(0, +(totalAmount - paidAmount).toFixed(2));
     return { totalLitres, totalAmount, paidAmount, pendingAmount };
-  }, [dayPurchases]);
+  }, [dayPurchases, farmerPayments, slotFilter, query, viewScope, selectedDateISO, selectedMonthISO]);
 
   const openNewPurchaseModal = () => {
     setEditingPurchase(null);
@@ -433,7 +447,9 @@ export const PurchaseScreen: React.FC = () => {
                       .filter((pc) => pc.active)
                       .map((pc) => (
                         <option key={pc.id} value={pc.id}>
-                          {pc.name} ({pc.milkType} • ₹{pc.defaultRate}/L)
+                          {pc.farmerCode ? `#${pc.farmerCode} • ` : ''}
+                          {pc.name}
+                          {pc.place ? ` (${pc.place})` : ''}
                         </option>
                       ))}
                   </select>
