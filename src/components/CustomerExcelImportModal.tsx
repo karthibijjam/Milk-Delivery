@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Download, FileSpreadsheet, Upload, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { saveOrShareFile } from '../utils/nativeDownload';
 
 export interface ExtractedCustomerRow {
   farmerCode?: string;
@@ -73,7 +74,15 @@ export const CustomerExcelImportModal: React.FC<CustomerExcelImportModalProps> =
       : [{ wch: 22 }, { wch: 16 }, { wch: 16 }, { wch: 28 }];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Customers');
-    XLSX.writeFile(wb, templateFilename);
+    const buffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+    const blob = new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    void saveOrShareFile({
+      filename: templateFilename,
+      mimeType: blob.type,
+      blob,
+    });
   };
 
   const handleExtract = async () => {

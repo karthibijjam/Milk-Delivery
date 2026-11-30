@@ -9,6 +9,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/share": "^9.0.2",
     "@supabase/supabase-js": "^2.119.2",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
@@ -19,6 +23,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.0.0",
     "@tailwindcss/vite": "^4.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

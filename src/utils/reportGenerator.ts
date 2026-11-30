@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
+import { saveOrShareFile } from './nativeDownload';
 import {
   Customer,
   DairyProfile,
@@ -102,8 +103,18 @@ function finalizePdf(doc: jsPDF, filename: string): GeneratedPdfResult {
   return {
     blobUrl,
     filename,
-    download: () => doc.save(filename),
+    download: () => {
+      void saveOrShareFile({ filename, mimeType: 'application/pdf', blob });
+    },
   };
+}
+
+function exportWorkbook(wb: XLSX.WorkBook, filename: string) {
+  const arrayBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+  const blob = new Blob([arrayBuffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  void saveOrShareFile({ filename, mimeType: blob.type, blob });
 }
 
 export async function generateSalesBillPDF(params: {
@@ -355,7 +366,7 @@ export function exportCustomersExcel(customers: Customer[], products: Product[])
   const ws = XLSX.utils.json_to_sheet(data);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Customers');
-  XLSX.writeFile(wb, `Bijjam_Farms_Customers_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  exportWorkbook(wb, `Bijjam_Farms_Customers_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 export async function generateProductsPDF(
@@ -404,7 +415,7 @@ export function exportProductsExcel(products: Product[]) {
   const ws = XLSX.utils.json_to_sheet(data);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Products');
-  XLSX.writeFile(wb, `Bijjam_Farms_Products_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  exportWorkbook(wb, `Bijjam_Farms_Products_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 export async function generatePaymentsPDF(
@@ -461,7 +472,7 @@ export function exportPaymentsExcel(payments: PaymentRecord[]) {
   );
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Payments');
-  XLSX.writeFile(wb, `Bijjam_Farms_Payments_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  exportWorkbook(wb, `Bijjam_Farms_Payments_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 export async function generateDeliveriesPDF(
@@ -518,7 +529,7 @@ export function exportDeliveriesExcel(orders: DeliveryOrder[]) {
   );
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Deliveries');
-  XLSX.writeFile(wb, `Bijjam_Farms_Deliveries_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  exportWorkbook(wb, `Bijjam_Farms_Deliveries_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 export interface PurchaseLineItem {
