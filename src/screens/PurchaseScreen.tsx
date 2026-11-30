@@ -7,16 +7,39 @@ import {
   Phone,
   Plus,
   Search,
+  SquarePen,
   Sun,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { MilkPurchase, ScheduleType } from '../types';
+import { MeasurementUnit, MilkPurchase, ScheduleType } from '../types';
 import { formatINR, getDateISO } from '../utils/format';
 import { DateStepper } from '../components/DateStepper';
 
+function toBaseQuantity(qty: number, unit: MeasurementUnit): number {
+  if (unit === 'ml' || unit === 'gm') {
+    return Number((qty / 1000).toFixed(4));
+  }
+  return qty;
+}
+
+function formatPurchaseQty(baseLitres: number): string {
+  if (baseLitres > 0 && baseLitres < 1) {
+    return `${Math.round(baseLitres * 1000)} ml (${baseLitres} L)`;
+  }
+  return `${baseLitres} L`;
+}
+
 export const PurchaseScreen: React.FC = () => {
-  const { purchases, purchasingCustomers, addPurchase, togglePurchasePaid } = useApp();
+  const {
+    purchases,
+    purchasingCustomers,
+    addPurchase,
+    updatePurchase,
+    deletePurchase,
+    togglePurchasePaid,
+  } = useApp();
 
   const [dateOffset, setDateOffset] = useState(0);
   const [viewScope, setViewScope] = useState<'day' | 'month'>('day');
@@ -24,6 +47,7 @@ export const PurchaseScreen: React.FC = () => {
   const [showSearch, setShowSearch] = useState(false);
   const [query, setQuery] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingPurchase, setEditingPurchase] = useState<MilkPurchase | null>(null);
 
   // Add Purchase Form State
   const [selectedFarmerId, setSelectedFarmerId] = useState('');
@@ -32,6 +56,7 @@ export const PurchaseScreen: React.FC = () => {
   const [milkType, setMilkType] = useState<MilkPurchase['milkType']>('Buffalo Milk');
   const [schedule, setSchedule] = useState<ScheduleType>('Morning');
   const [qty, setQty] = useState('10');
+  const [inputUnit, setInputUnit] = useState<MeasurementUnit>('lit');
   const [fatPercent, setFatPercent] = useState('');
   const [rate, setRate] = useState('65');
   const [paymentStatus, setPaymentStatus] = useState<'Pending' | 'Paid'>('Pending');
@@ -62,27 +87,83 @@ export const PurchaseScreen: React.FC = () => {
     return { totalLitres, totalAmount, paidAmount, pendingAmount };
   }, [dayPurchases]);
 
+  const openNewPurchaseModal = () => {
+    setEditingPurchase(null);
+    setSelectedFarmerId('');
+    setFarmerName('');
+    setFarmerPhone('');
+    setMilkType('Buffalo Milk');
+    setSchedule('Morning');
+    setQty('10');
+    setInputUnit('lit');
+    setFatPercent('');
+    setRate('65');
+    setPaymentStatus('Pending');
+    setShowAddModal(true);
+  };
+
+  const openEditPurchaseModal = (p: MilkPurchase) => {
+    setEditingPurchase(p);
+    setSelectedFarmerId(p.farmerId || '');
+    setFarmerName(p.farmerName);
+    setFarmerPhone(p.farmerPhone);
+    setMilkType(p.milkType);
+    setSchedule(p.schedule);
+    if (p.quantityLitres > 0 && p.quantityLitres < 1) {
+      setQty(String(Math.round(p.quantityLitres * 1000)));
+      setInputUnit('ml');
+    } else {
+      setQty(String(p.quantityLitres));
+      setInputUnit('lit');
+    }
+    setFatPercent(p.fatPercent !== undefined ? String(p.fatPercent) : '');
+    setRate(String(p.ratePerLitre));
+    setPaymentStatus(p.paymentStatus);
+    setShowAddModal(true);
+  };
+
+  const normalizedQty = toBaseQuantity(Math.max(0, Number(qty) || 0), inputUnit);
+
   const handleAddPurchase = (e: React.FormEvent) => {
     e.preventDefault();
     if (!farmerName.trim()) return;
-    const qNum = Math.max(0.5, Number(qty) || 0);
+    const rawNum = Math.max(0.01, Number(qty) || 0);
+    const qNum = toBaseQuantity(rawNum, inputUnit);
     const rNum = Math.max(1, Number(rate) || 0);
     const fatNum = fatPercent.trim() ? Number(fatPercent) : undefined;
+    const cleanFat = fatNum !== undefined && !Number.isNaN(fatNum) ? fatNum : undefined;
 
-    addPurchase({
-      date: selectedDateISO,
-      farmerId: selectedFarmerId || undefined,
-      farmerName: farmerName.trim(),
-      farmerPhone: farmerPhone.trim(),
-      milkType,
-      schedule,
-      quantityLitres: qNum,
-      fatPercent: fatNum && !Number.isNaN(fatNum) ? fatNum : undefined,
-      ratePerLitre: rNum,
-      totalAmount: Math.round(qNum * rNum),
-      paymentStatus,
-    });
+    if (editingPurchase) {
+      updatePurchase({
+        ...editingPurchase,
+        farmerId: selectedFarmerId || undefined,
+        farmerName: farmerName.trim(),
+        farmerPhone: farmerPhone.trim(),
+        milkType,
+        schedule,
+        quantityLitres: qNum,
+        fatPercent: cleanFat,
+        ratePerLitre: rNum,
+        totalAmount: Math.round(qNum * rNum),
+        paymentStatus,
+      });
+    } else {
+      addPurchase({
+        date: selectedDateISO,
+        farmerId: selectedFarmerId || undefined,
+        farmerName: farmerName.trim(),
+        farmerPhone: farmerPhone.trim(),
+        milkType,
+        schedule,
+        quantityLitres: qNum,
+        fatPercent: cleanFat,
+        ratePerLitre: rNum,
+        totalAmount: Math.round(qNum * rNum),
+        paymentStatus,
+      });
+    }
 
+    setEditingPurchase(null);
     setSelectedFarmerId('');
     setFarmerName('');
     setFarmerPhone('');
@@ -111,7 +192,7 @@ export const PurchaseScreen: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => setShowAddModal(true)}
+              onClick={openNewPurchaseModal}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#15803D] text-white text-[13px] font-semibold hover:bg-emerald-800 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -238,7 +319,7 @@ export const PurchaseScreen: React.FC = () => {
                       <Moon className="w-3.5 h-3.5 text-indigo-500" />
                     )}
                     <span>
-                      {p.milkType} • {p.quantityLitres} L @ ₹{p.ratePerLitre}/L
+                      {p.milkType} • {formatPurchaseQty(p.quantityLitres)} @ ₹{p.ratePerLitre}/L
                       {p.fatPercent !== undefined ? ` • ${p.fatPercent}% Fat` : ''}
                     </span>
                   </p>
@@ -267,12 +348,34 @@ export const PurchaseScreen: React.FC = () => {
                 </div>
               </div>
 
-              {p.farmerPhone && (
-                <div className="mt-2.5 pt-2 border-t border-slate-100 text-[12px] text-slate-400 flex items-center gap-1.5">
-                  <Phone className="w-3.5 h-3.5" />
-                  <span>{p.farmerPhone}</span>
+              <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[12px] text-slate-400">
+                <span className="flex items-center gap-1.5 truncate">
+                  {p.farmerPhone && (
+                    <>
+                      <Phone className="w-3.5 h-3.5 shrink-0" />
+                      <span>{p.farmerPhone}</span>
+                    </>
+                  )}
+                </span>
+                <div className="flex items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openEditPurchaseModal(p)}
+                    className="inline-flex items-center gap-1 text-slate-500 hover:text-[#15803D] font-semibold cursor-pointer"
+                  >
+                    <SquarePen className="w-3.5 h-3.5" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deletePurchase(p.id)}
+                    className="inline-flex items-center gap-1 text-rose-500 hover:text-rose-700 font-semibold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </button>
                 </div>
-              )}
+              </div>
             </div>
           ))
         )}
@@ -292,7 +395,7 @@ export const PurchaseScreen: React.FC = () => {
             <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-4" />
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-[17px] font-bold text-slate-900">
-                Add Farmer Milk Purchase
+                {editingPurchase ? 'Edit Milk Purchase' : 'Add Farmer Milk Purchase'}
               </h3>
               <button
                 type="button"
@@ -410,41 +513,64 @@ export const PurchaseScreen: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-2.5">
                 <div>
                   <label className="block text-[12px] font-semibold text-slate-500 mb-1">
-                    Quantity (Litres) *
+                    Quantity *
                   </label>
                   <input
                     type="number"
                     required
-                    step="0.5"
-                    min={0.5}
+                    step="any"
+                    min={0.1}
                     value={qty}
                     onChange={(e) => setQty(e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] font-bold focus:outline-none focus:border-[#15803D]"
+                    placeholder="3.6 or 600"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[14px] font-bold focus:outline-none focus:border-[#15803D]"
                   />
                 </div>
                 <div>
                   <label className="block text-[12px] font-semibold text-slate-500 mb-1">
-                    Rate / Litre (₹) *
+                    Unit *
+                  </label>
+                  <select
+                    value={inputUnit}
+                    onChange={(e) => setInputUnit(e.target.value as MeasurementUnit)}
+                    className="w-full border border-slate-200 rounded-xl px-2.5 py-2.5 text-[14px] bg-white focus:outline-none focus:border-[#15803D]"
+                  >
+                    <option value="lit">lit</option>
+                    <option value="ml">ml</option>
+                    <option value="kg">kg</option>
+                    <option value="gm">gm</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Rate / {inputUnit === 'kg' || inputUnit === 'gm' ? 'Kg' : 'L'} (₹) *
                   </label>
                   <input
                     type="number"
                     required
-                    step="0.5"
+                    step="any"
                     min={1}
                     value={rate}
                     onChange={(e) => setRate(e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] font-bold focus:outline-none focus:border-[#15803D]"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[14px] font-bold focus:outline-none focus:border-[#15803D]"
                   />
                 </div>
               </div>
 
+              {(inputUnit === 'ml' || inputUnit === 'gm') && (
+                <p className="text-[11.5px] font-semibold text-[#15803D] -mt-1.5">
+                  Converted: {qty || 0} {inputUnit} = {normalizedQty}{' '}
+                  {inputUnit === 'ml' ? 'lit' : 'kg'}
+                </p>
+              )}
+
               <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/70 flex items-center justify-between">
                 <span className="text-[13px] font-semibold text-slate-700">Total Payable</span>
                 <span className="text-[17px] font-extrabold text-[#15803D]">
-                  {formatINR((Number(qty) || 0) * (Number(rate) || 0))}
+                  {formatINR(normalizedQty * (Number(rate) || 0))}
                 </span>
               </div>
 

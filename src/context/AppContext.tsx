@@ -18,6 +18,7 @@ import {
 } from '../types';
 import { EMPTY_PROFILE } from '../data/seedData';
 import { getDateISO } from '../utils/format';
+import { isSubscriptionActiveOnDate } from '../utils/subscription';
 import { supabase, supabaseAdminSignUpClient } from '../lib/supabase';
 
 interface AppState {
@@ -58,15 +59,21 @@ interface AppContextValue extends AppState {
   addProduct: (product: Omit<Product, 'id'>) => void;
   updateProduct: (product: Product) => void;
   addRoute: (route: Omit<Route, 'id'>) => void;
+  updateRoute: (route: Route) => void;
   addAgent: (agent: Omit<DeliveryAgent, 'id'>) => void;
+  updateAgent: (agent: DeliveryAgent) => void;
   addSpotOrder: (params: {
     customerId: string;
     productId: string;
     quantity: number;
     date: string;
     schedule: ScheduleType;
+    status?: DeliveryStatus;
+    unitPrice?: number;
   }) => void;
   addPurchase: (purchase: Omit<MilkPurchase, 'id'>) => void;
+  updatePurchase: (purchase: MilkPurchase) => void;
+  deletePurchase: (purchaseId: string) => void;
   togglePurchasePaid: (purchaseId: string) => void;
   addPurchasingCustomer: (pc: Omit<PurchasingCustomer, 'id'>) => void;
   updatePurchasingCustomer: (pc: PurchasingCustomer) => void;
@@ -251,6 +258,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             name: pr.name,
             unit: pr.unit,
             price: Number(pr.price),
+            hsnCode: pr.hsn_code || '0401',
+            gstRate: Number(pr.gst_rate ?? 0),
             active: pr.active,
           })) || prev.products,
         agents:
@@ -277,6 +286,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             schedule: c.schedule,
             productId: c.product_id,
             quantity: Number(c.quantity),
+            subscriptionFrequency: c.subscription_frequency || 'Daily',
+            subscriptionDays: Array.isArray(c.subscription_days) ? c.subscription_days : [],
+            subscriptionStartDate: c.subscription_start_date || undefined,
             dueAmount: Number(c.due_amount),
             advanceAmount: Number(c.advance_amount),
             isOnVacation: c.is_on_vacation,
@@ -349,8 +361,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     const todayISO = getDateISO(0);
-    const hasActiveSubscribers = state.customers.some((c) => c.active && !c.isOnVacation);
-    if (hasActiveSubscribers && !state.orders.some((o) => o.date === todayISO)) {
+    const needsGeneration = state.customers.some(
+      (c) =>
+        isSubscriptionActiveOnDate(c, todayISO) &&
+        !state.orders.some(
+          (o) =>
+            o.date === todayISO &&
+            o.customerId === c.id &&
+            o.id.startsWith('ord-')
+        )
+    );
+    if (needsGeneration) {
       ensureOrdersForDate(todayISO);
     }
   }, [state.orders, state.customers]);
@@ -379,6 +400,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [state.profile.farmName, state.profile.logoUrl]);
 
+  const getOrderTotalWithGst = (
+    productId: string,
+    unitPrice: number,
+    quantity: number
+  ) => {
+    const matched = state.products.find((p) => p.id === productId);
+    const gstRate = matched?.gstRate ?? 0;
+    const base = unitPrice * quantity;
+    return +(base + base * (gstRate / 100)).toFixed(2);
+  };
+
   const applyDeliveryBalanceDelta = (
     customers: Customer[],
     customerId: string,
@@ -392,10 +424,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let adv = c.advanceAmount;
       if (delta > 0) {
         const usedAdv = Math.min(adv, delta);
-        adv -= usedAdv;
-        due += delta - usedAdv;
+        adv = +(adv - usedAdv).toFixed(2);
+        due = +(due + (delta - usedAdv)).toFixed(2);
       } else {
-        due = Math.max(0, due + delta);
+        const refund = Math.abs(delta);
+        if (due >= refund) {
+          due = +(due - refund).toFixed(2);
+        } else {
+          const leftover = refund - due;
+          due = 0;
+          adv = +(adv + leftover).toFixed(2);
+        }
       }
       updatedCustomer = { ...c, dueAmount: due, advanceAmount: adv };
       return updatedCustomer;
@@ -414,7 +453,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const wasDelivered = existing.status === 'Delivered';
     const willBeDelivered = status === 'Delivered';
-    const orderVal = existing.unitPrice * existing.quantity;
+    const orderVal = getOrderTotalWithGst(
+      existing.productId,
+      existing.unitPrice,
+      existing.quantity
+    );
     const delta = !wasDelivered && willBeDelivered ? orderVal : wasDelivered && !willBeDelivered ? -orderVal : 0;
 
     const { nextCustomers, updatedCustomer } = applyDeliveryBalanceDelta(
@@ -463,7 +506,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     state.orders.forEach((o) => {
       if (!idSet.has(o.id)) return;
       const wasDelivered = o.status === 'Delivered';
-      const orderVal = o.unitPrice * o.quantity;
+      const orderVal = getOrderTotalWithGst(o.productId, o.unitPrice, o.quantity);
       const delta = !wasDelivered && willBeDelivered ? orderVal : wasDelivered && !willBeDelivered ? -orderVal : 0;
       if (delta !== 0) {
         const res = applyDeliveryBalanceDelta(nextCustomers, o.customerId, delta);
@@ -503,11 +546,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateOrderItem = (orderId: string, productId: string, quantity: number) => {
+    const existing = state.orders.find((o) => o.id === orderId);
     const prod = state.products.find((p) => p.id === productId);
-    if (!prod) return;
+    if (!existing || !prod) return;
     const qty = Math.max(1, quantity);
+
+    const delta =
+      existing.status === 'Delivered'
+        ? getOrderTotalWithGst(prod.id, prod.price, qty) -
+          getOrderTotalWithGst(existing.productId, existing.unitPrice, existing.quantity)
+        : 0;
+    const { nextCustomers, updatedCustomer } = applyDeliveryBalanceDelta(
+      state.customers,
+      existing.customerId,
+      delta
+    );
+
     setState((prev) => ({
       ...prev,
+      customers: nextCustomers,
       orders: prev.orders.map((o) =>
         o.id === orderId
           ? {
@@ -531,7 +588,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         quantity: qty,
       })
       .eq('id', orderId)
-      .then(() => {});
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
+    if (updatedCustomer) {
+      supabase
+        ?.from('customers')
+        .update({
+          due_amount: updatedCustomer.dueAmount,
+          advance_amount: updatedCustomer.advanceAmount,
+        })
+        .eq('id', updatedCustomer.id)
+        .then(({ error }) => {
+          if (error) setDbError(error.message);
+        });
+    }
   };
 
   const recordPayment = (
@@ -573,7 +644,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ?.from('customers')
       .update({ due_amount: newDue, advance_amount: newAdvance })
       .eq('id', customerId)
-      .then(() => {});
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
     supabase
       ?.from('payments')
       .insert({
@@ -585,7 +658,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         mode: payment.mode,
         note: payment.note || null,
       })
-      .then(() => {});
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
   };
 
   const addCustomer = (cust: Omit<Customer, 'id'>) => {
@@ -634,6 +709,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         schedule: newCust.schedule,
         product_id: newCust.productId || null,
         quantity: newCust.quantity,
+        subscription_frequency: newCust.subscriptionFrequency || 'Daily',
+        subscription_days: newCust.subscriptionDays || [],
+        subscription_start_date: newCust.subscriptionStartDate || null,
         due_amount: newCust.dueAmount,
         advance_amount: newCust.advanceAmount,
         is_on_vacation: newCust.isOnVacation,
@@ -687,19 +765,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         schedule: updated.schedule,
         product_id: updated.productId || null,
         quantity: updated.quantity,
+        subscription_frequency: updated.subscriptionFrequency || 'Daily',
+        subscription_days: updated.subscriptionDays || [],
+        subscription_start_date: updated.subscriptionStartDate || null,
         due_amount: updated.dueAmount,
         advance_amount: updated.advanceAmount,
         is_on_vacation: updated.isOnVacation,
         active: updated.active,
       })
       .eq('id', updated.id)
-      .then(() => {});
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
   };
 
   const addProduct = (product: Omit<Product, 'id'>) => {
     const newProd: Product = { ...product, id: `p-${Date.now()}` };
     setState((prev) => ({ ...prev, products: [...prev.products, newProd] }));
-    supabase?.from('products').insert(newProd).then(() => {});
+    supabase
+      ?.from('products')
+      .insert({
+        id: newProd.id,
+        name: newProd.name,
+        unit: newProd.unit,
+        price: newProd.price,
+        hsn_code: newProd.hsnCode || '0401',
+        gst_rate: newProd.gstRate ?? 0,
+        active: newProd.active,
+      })
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
   };
 
   const updateProduct = (product: Product) => {
@@ -707,7 +803,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...prev,
       products: prev.products.map((p) => (p.id === product.id ? product : p)),
     }));
-    supabase?.from('products').update(product).eq('id', product.id).then(() => {});
+    supabase
+      ?.from('products')
+      .update({
+        name: product.name,
+        unit: product.unit,
+        price: product.price,
+        hsn_code: product.hsnCode || '0401',
+        gst_rate: product.gstRate ?? 0,
+        active: product.active,
+      })
+      .eq('id', product.id)
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
   };
 
   const addRoute = (route: Omit<Route, 'id'>) => {
@@ -726,6 +835,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
   };
 
+  const updateRoute = (route: Route) => {
+    setState((prev) => ({
+      ...prev,
+      routes: prev.routes.map((r) => (r.id === route.id ? route : r)),
+    }));
+    supabase
+      ?.from('routes')
+      .update({
+        name: route.name,
+        schedule: route.schedule,
+        agent_id: route.agentId || null,
+      })
+      .eq('id', route.id)
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
+  };
+
   const addAgent = (agent: Omit<DeliveryAgent, 'id'>) => {
     const newAgent: DeliveryAgent = { ...agent, id: `a-${Date.now()}` };
     setState((prev) => ({ ...prev, agents: [...prev.agents, newAgent] }));
@@ -734,12 +861,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
+  const updateAgent = (agent: DeliveryAgent) => {
+    setState((prev) => ({
+      ...prev,
+      agents: prev.agents.map((a) => (a.id === agent.id ? agent : a)),
+    }));
+    supabase
+      ?.from('delivery_agents')
+      .update({ name: agent.name, phone: agent.phone, active: agent.active })
+      .eq('id', agent.id)
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
+  };
+
   const addSpotOrder = (params: {
     customerId: string;
     productId: string;
     quantity: number;
     date: string;
     schedule: ScheduleType;
+    status?: DeliveryStatus;
+    unitPrice?: number;
   }) => {
     const cust = state.customers.find((c) => c.id === params.customerId);
     const prod = state.products.find((p) => p.id === params.productId);
@@ -752,6 +895,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       (route ? state.agents.find((a) => a.id === route.agentId) : undefined) ||
       state.agents[0];
 
+    const orderStatus: DeliveryStatus = params.status || 'Pending';
     const spotOrder: DeliveryOrder = {
       id: `spot-${Date.now()}`,
       date: params.date,
@@ -761,16 +905,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       productName: prod.name,
       productUnit: prod.unit,
       quantity: Math.max(1, params.quantity),
-      unitPrice: prod.price,
+      unitPrice: params.unitPrice ?? prod.price,
       schedule: params.schedule,
       routeId: route?.id || '',
       routeName: route?.name || 'Spot Delivery',
       agentId: agent?.id || '',
       agentName: agent?.name || 'Unassigned',
-      status: 'Pending',
+      status: orderStatus,
     };
 
-    setState((prev) => ({ ...prev, orders: [spotOrder, ...prev.orders] }));
+    const balanceDelta =
+      orderStatus === 'Delivered'
+        ? getOrderTotalWithGst(spotOrder.productId, spotOrder.unitPrice, spotOrder.quantity)
+        : 0;
+    const { nextCustomers, updatedCustomer } = applyDeliveryBalanceDelta(
+      state.customers,
+      cust.id,
+      balanceDelta
+    );
+
+    setState((prev) => ({
+      ...prev,
+      customers: nextCustomers,
+      orders: [spotOrder, ...prev.orders],
+    }));
+
+    if (updatedCustomer) {
+      supabase
+        ?.from('customers')
+        .update({
+          due_amount: updatedCustomer.dueAmount,
+          advance_amount: updatedCustomer.advanceAmount,
+        })
+        .eq('id', updatedCustomer.id)
+        .then(({ error }) => {
+          if (error) setDbError(error.message);
+        });
+    }
     supabase
       ?.from('delivery_orders')
       .insert({
@@ -832,7 +1003,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ?.from('milk_purchases')
       .update({ payment_status: nextStatus })
       .eq('id', purchaseId)
-      .then(() => {});
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
+  };
+
+  const updatePurchase = (purchase: MilkPurchase) => {
+    setState((prev) => ({
+      ...prev,
+      purchases: prev.purchases.map((p) => (p.id === purchase.id ? purchase : p)),
+    }));
+    supabase
+      ?.from('milk_purchases')
+      .update({
+        purchase_date: purchase.date,
+        farmer_id: purchase.farmerId || null,
+        farmer_name: purchase.farmerName,
+        farmer_phone: purchase.farmerPhone,
+        milk_type: purchase.milkType,
+        schedule: purchase.schedule,
+        quantity_litres: purchase.quantityLitres,
+        fat_percent: purchase.fatPercent ?? null,
+        rate_per_litre: purchase.ratePerLitre,
+        total_amount: purchase.totalAmount,
+        payment_status: purchase.paymentStatus,
+      })
+      .eq('id', purchase.id)
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
+  };
+
+  const deletePurchase = (purchaseId: string) => {
+    setState((prev) => ({
+      ...prev,
+      purchases: prev.purchases.filter((p) => p.id !== purchaseId),
+    }));
+    supabase
+      ?.from('milk_purchases')
+      .delete()
+      .eq('id', purchaseId)
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
   };
 
   const addPurchasingCustomer = (pc: Omit<PurchasingCustomer, 'id'>) => {
@@ -1018,6 +1231,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           avatar_url: cleanAvatar,
         })
         .eq('id', targetId);
+
+      if (currentUser.role === 'Owner') {
+        setState((prev) => ({
+          ...prev,
+          profile: { ...prev.profile, ownerName: cleanName, phone: cleanPhone || prev.profile.phone },
+        }));
+        await supabase
+          .from('dairy_profile')
+          .update({ owner_name: cleanName, phone: cleanPhone || state.profile.phone })
+          .eq('id', 'default');
+      }
     }
 
     return { ok: true, message: note };
@@ -1068,8 +1292,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (supabase) {
       await supabase.auth.signOut();
     }
+    localStorage.removeItem(STORAGE_KEY);
     setSession(null);
-    setState((prev) => ({ ...prev, isAuthenticated: false }));
+    setDbConnected(false);
+    setDbError(null);
+    setState(defaultState);
   };
 
   const authDisplayName =
@@ -1102,7 +1329,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateProfile = (profile: DairyProfile) => {
-    setState((prev) => ({ ...prev, profile }));
+    setState((prev) => ({
+      ...prev,
+      profile,
+      users:
+        currentUser.role === 'Owner'
+          ? prev.users.map((u) =>
+              u.id === currentUser.id ? { ...u, name: profile.ownerName } : u
+            )
+          : prev.users,
+    }));
     supabase
       ?.from('dairy_profile')
       .upsert({
@@ -1116,15 +1352,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         address: profile.address,
         logo_url: profile.logoUrl || '/bijjam-farms-logo.jpg',
       })
-      .then(() => {});
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
   };
 
   const ensureOrdersForDate = (dateISO: string) => {
     setState((prev) => {
-      const exists = prev.orders.some((o) => o.date === dateISO);
-      if (exists) return prev;
       const generated: DeliveryOrder[] = prev.customers
-        .filter((c) => c.active && !c.isOnVacation)
+        .filter(
+          (c) =>
+            isSubscriptionActiveOnDate(c, dateISO) &&
+            !prev.orders.some(
+              (o) =>
+                o.date === dateISO &&
+                o.customerId === c.id &&
+                o.id.startsWith('ord-')
+            )
+        )
         .flatMap((c) => {
           const prod = prev.products.find((p) => p.id === c.productId) || prev.products[0];
           if (!prod) return [];
@@ -1208,9 +1453,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addProduct,
         updateProduct,
         addRoute,
+        updateRoute,
         addAgent,
+        updateAgent,
         addSpotOrder,
         addPurchase,
+        updatePurchase,
+        deletePurchase,
         togglePurchasePaid,
         addPurchasingCustomer,
         updatePurchasingCustomer,

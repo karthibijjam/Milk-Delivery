@@ -100,9 +100,10 @@ function getTenDayRange(monthISO: string, cycle: TenDayCycle): { start: string; 
 }
 
 export const ReportsScreen: React.FC = () => {
-  const { profile, customers, products, payments, orders } = useApp();
+  const { profile, currentUser, customers, products, payments, orders } = useApp();
   const navigate = useNavigate();
   const { reportType } = useParams<{ reportType?: string }>();
+  const isAdminOrOwner = currentUser.role === 'Owner' || currentUser.role === 'Admin';
 
   const activeReport = (
     ['sales', 'customers', 'products', 'payments', 'deliveries', 'purchase'].includes(
@@ -216,15 +217,32 @@ export const ReportsScreen: React.FC = () => {
     const custOrders = orders.filter(
       (o) => o.customerId === customer.id && o.date >= start && o.date <= end
     );
+    const prevOrdersTotal = +orders
+      .filter((o) => o.customerId === customer.id && o.date < start && o.status === 'Delivered')
+      .reduce((s, o) => {
+        const matchedProd = products.find((p) => p.id === o.productId);
+        const gstRate = matchedProd?.gstRate ?? 0;
+        const base = o.unitPrice * o.quantity;
+        return s + base + base * (gstRate / 100);
+      }, 0)
+      .toFixed(2);
+    const prevPaidTotal = payments
+      .filter((p) => p.customerId === customer.id && p.date < start)
+      .reduce((s, p) => s + p.amount, 0);
+    const prevRemaining = +(prevOrdersTotal - prevPaidTotal).toFixed(2);
 
     const res = await generateSalesBillPDF({
       profile,
       customer,
       product,
+      products,
       startDate: start,
       endDate: end,
       periodLabel,
       orders: custOrders,
+      previousBilled: prevOrdersTotal,
+      previousPaid: prevPaidTotal,
+      previousRemaining: prevRemaining,
     });
     setPdfPreview(res);
   };
@@ -251,6 +269,29 @@ export const ReportsScreen: React.FC = () => {
   const activeTitle = activeReport
     ? REPORT_MENU.find((m) => m.id === activeReport)?.title || 'Report'
     : 'Reports';
+
+  if (!isAdminOrOwner) {
+    return (
+      <div className="bg-[#F4F8F5] min-h-full pb-24 px-4 pt-4">
+        <div className="flex items-center gap-2.5 mb-4">
+          <button
+            type="button"
+            onClick={() => navigate('/app/admin')}
+            className="p-1.5 -ml-1.5 rounded-full text-slate-700 hover:bg-emerald-100/60 cursor-pointer"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <h1 className="text-[20px] font-bold text-slate-900">Reports</h1>
+        </div>
+        <div className="bg-white rounded-2xl border border-rose-200 p-6 text-center">
+          <p className="text-[15px] font-bold text-slate-900">Restricted Access</p>
+          <p className="text-[13px] text-slate-500 mt-1">
+            Only Owner or Admin users can access Reports.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-[#F4F8F5] min-h-full pb-24">

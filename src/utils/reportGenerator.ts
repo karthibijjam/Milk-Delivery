@@ -110,116 +110,187 @@ export async function generateSalesBillPDF(params: {
   profile: DairyProfile;
   customer: Customer;
   product?: Product;
+  products?: Product[];
   startDate: string;
   endDate: string;
   periodLabel: string;
   orders: DeliveryOrder[];
+  previousBilled?: number;
+  previousPaid?: number;
+  previousRemaining?: number;
 }): Promise<GeneratedPdfResult> {
-  const { profile, customer, product, startDate, endDate, periodLabel, orders } = params;
+  const {
+    profile,
+    customer,
+    product,
+    products = [],
+    startDate,
+    endDate,
+    periodLabel,
+    orders,
+    previousBilled = 0,
+    previousPaid = 0,
+    previousRemaining = customer.dueAmount,
+  } = params;
   const doc = new jsPDF();
+  const invoiceNo = `INV-${Date.now().toString().slice(-6)}`;
   let y = await addFarmHeader(
     doc,
     profile,
-    'SALES BILL / TAX INVOICE',
-    `Billing Period: ${periodLabel} (${startDate} to ${endDate})`
+    'TAX INVOICE / MERGED SALES BILL',
+    `Invoice: ${invoiceNo}  |  Period: ${periodLabel} (${startDate} to ${endDate})`
   );
 
-  // Customer Info Box
+  // Customer & Audit Info Box
   doc.setDrawColor(226, 232, 240);
   doc.setFillColor(248, 250, 252);
-  doc.roundedRect(14, y, 182, 24, 2, 2, 'FD');
+  doc.roundedRect(14, y, 182, 26, 2, 2, 'FD');
 
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(10.5);
   doc.setFont('helvetica', 'bold');
   doc.text(`Bill To: ${customer.name}`, 18, y + 7);
 
-  doc.setFontSize(9);
+  doc.setFontSize(8.5);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(71, 85, 105);
-  doc.text(`Phone: ${customer.phone}`, 18, y + 13);
-  doc.text(`Address: ${customer.address}`, 18, y + 19);
-  doc.text(`Schedule: ${customer.schedule}`, 140, y + 7);
-  doc.text(`Generated: ${new Date().toLocaleDateString('en-IN')}`, 140, y + 13);
+  doc.text(`Phone: ${customer.phone || '-'}`, 18, y + 13);
+  doc.text(`Address: ${customer.address || '-'}`, 18, y + 19);
+  doc.text(`Entity: ${profile.registeredEntityName || profile.farmName}`, 115, y + 7);
+  doc.text(`Supplier GSTIN: ${profile.gstNumber || 'N/A'}`, 115, y + 13);
+  doc.text(`Invoice Date: ${new Date().toLocaleDateString('en-IN')}`, 115, y + 19);
 
-  y += 30;
+  y += 32;
 
-  // Build line items from actual orders in range, or project daily subscription if range has no stored orders
   let rows: (string | number)[][] = [];
-  let currentPeriodTotal = 0;
+  let taxableTotal = 0;
+  let gstTotal = 0;
 
   if (orders.length > 0) {
     rows = orders.map((o, i) => {
-      const lineTotal = o.unitPrice * o.quantity;
-      currentPeriodTotal += lineTotal;
+      const matchedProd = products.find((p) => p.id === o.productId) || product;
+      const hsn = matchedProd?.hsnCode || '0401';
+      const gstPct = matchedProd?.gstRate ?? 0;
+      const taxable = o.unitPrice * o.quantity;
+      const gstAmt = (taxable * gstPct) / 100;
+      taxableTotal += taxable;
+      gstTotal += gstAmt;
       return [
         i + 1,
         o.date,
         `${o.productName} (${o.productUnit})`,
-        o.schedule,
+        hsn,
         o.quantity,
         rs(o.unitPrice),
-        o.status,
-        rs(lineTotal),
+        `${gstPct}%`,
+        rs(gstAmt),
+        rs(taxable + gstAmt),
       ];
     });
   } else if (product) {
-    // Calculate days between startDate and endDate for subscription preview
     const start = new Date(startDate);
     const end = new Date(endDate);
     const days = Math.max(
       1,
       Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1
     );
-    const lineTotal = product.price * customer.quantity * days;
-    currentPeriodTotal = lineTotal;
+    const hsn = product.hsnCode || '0401';
+    const gstPct = product.gstRate ?? 0;
+    const taxable = product.price * customer.quantity * days;
+    const gstAmt = (taxable * gstPct) / 100;
+    taxableTotal = taxable;
+    gstTotal = gstAmt;
     rows = [
       [
         1,
         `${startDate} to ${endDate}`,
         `${product.name} (${product.unit})`,
-        customer.schedule,
-        `${customer.quantity} x ${days} days`,
+        hsn,
+        `${customer.quantity} x ${days}d`,
         rs(product.price),
-        'Subscription',
-        rs(lineTotal),
+        `${gstPct}%`,
+        rs(gstAmt),
+        rs(taxable + gstAmt),
       ],
     ];
   }
 
   autoTable(doc, {
     startY: y,
-    head: [['#', 'Date', 'Product', 'Slot', 'Qty', 'Rate', 'Status', 'Amount']],
-    body: rows,
-    styles: { fontSize: 8.5, cellPadding: 2.5 },
+    head: [['#', 'Date', 'Product', 'HSN', 'Qty', 'Rate', 'GST%', 'GST Amt', 'Total']],
+    body: rows.length ? rows : [['-', '-', 'No deliveries in period', '-', '-', '-', '-', '-', rs(0)]],
+    styles: { fontSize: 8, cellPadding: 2.2 },
     headStyles: { fillColor: [22, 101, 52], textColor: 255 },
     alternateRowStyles: { fillColor: [248, 252, 249] },
   });
 
-  const finalY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 30;
+  const rawFinalY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 30;
+  let summaryY = rawFinalY + 6;
+  if (summaryY > 230) {
+    doc.addPage();
+    summaryY = 20;
+  }
 
-  // Totals Summary
+  const currentPeriodTotal = Math.round(taxableTotal + gstTotal);
   const netPayable = Math.max(
     0,
-    currentPeriodTotal + customer.dueAmount - customer.advanceAmount
+    previousRemaining + currentPeriodTotal - customer.advanceAmount
   );
 
-  doc.setFontSize(10);
+  // Two-Column Merged Bill Box (Left: Previous Balance | Right: This Month/Period Bill)
+  doc.setDrawColor(203, 213, 225);
+  doc.setFillColor(248, 250, 252);
+  doc.roundedRect(14, summaryY, 88, 34, 2, 2, 'FD');
+  doc.roundedRect(108, summaryY, 88, 34, 2, 2, 'FD');
+
+  doc.setFontSize(9.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(15, 23, 42);
+  doc.text('1. Previous Balance (Carry Forward)', 18, summaryY + 7);
+  doc.text('2. This Period / Month Bill', 112, summaryY + 7);
+
+  doc.setFontSize(8.8);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(51, 65, 85);
-  doc.text(`Current Period Total: ${rs(currentPeriodTotal)}`, 130, finalY + 10);
-  doc.text(`Previous Due: ${rs(customer.dueAmount)}`, 130, finalY + 16);
-  doc.text(`Advance Adjusted: - ${rs(customer.advanceAmount)}`, 130, finalY + 22);
+  doc.text(`Previous Billed: ${rs(previousBilled)}`, 18, summaryY + 14);
+  doc.text(`Amount Paid: - ${rs(previousPaid)}`, 18, summaryY + 20);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(185, 28, 28);
+  doc.text(`Remaining Previous Due: ${rs(previousRemaining)}`, 18, summaryY + 28);
 
-  doc.setFontSize(12);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(51, 65, 85);
+  doc.text(`Taxable Value: ${rs(taxableTotal)}`, 112, summaryY + 14);
+  doc.text(`Total GST: ${rs(gstTotal)}`, 112, summaryY + 20);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(22, 101, 52);
-  doc.text(`Net Payable: ${rs(netPayable)}`, 130, finalY + 30);
+  doc.text(`Period Bill Total: ${rs(currentPeriodTotal)}`, 112, summaryY + 28);
+
+  // Grand Total Sum Box
+  const totalBoxY = summaryY + 38;
+  doc.setFillColor(22, 101, 52);
+  doc.roundedRect(14, totalBoxY, 182, 14, 2, 2, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(10.5);
+  doc.setFont('helvetica', 'bold');
+  doc.text(
+    `TOTAL SUM PAYABLE (${rs(previousRemaining)} + ${rs(currentPeriodTotal)}${
+      customer.advanceAmount > 0 ? ` - ${rs(customer.advanceAmount)} Adv` : ''
+    }):`,
+    18,
+    totalBoxY + 9
+  );
+  doc.setFontSize(12);
+  doc.text(rs(netPayable), 192, totalBoxY + 9, { align: 'right' });
 
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'italic');
   doc.setTextColor(148, 163, 184);
-  doc.text('Thank you for choosing Bijjam Farms — Natural • Pure • Organic', 14, finalY + 40);
+  doc.text(
+    `Audit Ref: ${invoiceNo}  |  ${profile.registeredEntityName || profile.farmName}  |  GSTIN: ${profile.gstNumber || 'N/A'}`,
+    14,
+    totalBoxY + 22
+  );
 
   const safeName = customer.name.replace(/[^a-z0-9]/gi, '_');
   return finalizePdf(doc, `Sales_Bill_${safeName}_${startDate}_${endDate}.pdf`);
@@ -303,15 +374,17 @@ export async function generateProductsPDF(
     idx + 1,
     p.name,
     p.unit,
+    p.hsnCode || '0401',
+    `${p.gstRate ?? 0}%`,
     rs(p.price),
     p.active ? 'Active' : 'Hidden',
   ]);
 
   autoTable(doc, {
     startY: y,
-    head: [['#', 'Product Name', 'Unit / Pack', 'Rate', 'Status']],
+    head: [['#', 'Product Name', 'Unit / Pack', 'HSN', 'GST %', 'Rate', 'Status']],
     body: rows,
-    styles: { fontSize: 9.5, cellPadding: 3 },
+    styles: { fontSize: 9, cellPadding: 2.8 },
     headStyles: { fillColor: [22, 101, 52], textColor: 255 },
   });
 
@@ -323,6 +396,8 @@ export function exportProductsExcel(products: Product[]) {
     'S.No': idx + 1,
     'Product Name': p.name,
     Unit: p.unit,
+    'HSN Code': p.hsnCode || '0401',
+    'GST %': p.gstRate ?? 0,
     'Price (INR)': p.price,
     Status: p.active ? 'Active' : 'Hidden',
   }));
@@ -503,11 +578,16 @@ export async function generatePurchaseBillPDF(params: {
     headStyles: { fillColor: [22, 101, 52], textColor: 255 },
   });
 
-  const finalY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 30;
+  const rawFinalY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 30;
+  let summaryY = rawFinalY;
+  if (summaryY > 260) {
+    doc.addPage();
+    summaryY = 20;
+  }
   doc.setFontSize(12);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(22, 101, 52);
-  doc.text(`Grand Total: ${rs(grandTotal)}`, 135, finalY + 12);
+  doc.text(`Grand Total: ${rs(grandTotal)}`, 135, summaryY + 12);
 
   const safeVendor = vendorName.replace(/[^a-z0-9]/gi, '_');
   return finalizePdf(doc, `Purchase_Bill_${safeVendor}_${billDate}.pdf`);

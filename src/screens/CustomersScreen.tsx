@@ -24,6 +24,8 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
     customers,
     products,
     routes,
+    orders,
+    payments,
     addCustomer,
     updateCustomer,
     quickGlanceFilter,
@@ -39,28 +41,35 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
   const navigate = useNavigate();
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
 
+  // Edit customer form state
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editAddress, setEditAddress] = useState('');
+  const [editSchedule, setEditSchedule] = useState<ScheduleType>('Morning');
+  const [editProductId, setEditProductId] = useState('');
+  const [editQty, setEditQty] = useState(1);
+
   useEffect(() => {
     if (customerId) {
       const found = customers.find((c) => c.id === customerId) || null;
       setEditingCustomer(found);
+      if (found) {
+        setEditName(found.name);
+        setEditPhone(found.phone);
+        setEditAddress(found.address);
+        setEditSchedule(found.schedule);
+        setEditProductId(found.productId || products[0]?.id || '');
+        setEditQty(found.quantity);
+      }
     } else {
       setEditingCustomer(null);
     }
-  }, [customerId, customers]);
+  }, [customerId, customers, products]);
 
-  // Add form state
+  // Add form state (Name, Mobile Number, Address only)
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
-  const [schedule, setSchedule] = useState<ScheduleType>('Morning');
-  const [productId, setProductId] = useState(products[0]?.id || '');
-  const [quantity, setQuantity] = useState(1);
-
-  useEffect(() => {
-    if (!productId && products.length > 0) {
-      setProductId(products[0].id);
-    }
-  }, [products, productId]);
 
   useEffect(() => {
     if (quickGlanceFilter) {
@@ -72,8 +81,8 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
   const filteredCustomers = useMemo(() => {
     const q = query.trim().toLowerCase();
     return customers.filter((c) => {
-      if (filter === 'Morning' && c.schedule !== 'Morning') return false;
-      if (filter === 'Evening' && c.schedule !== 'Evening') return false;
+      if (filter === 'Morning' && (!c.productId || c.schedule !== 'Morning')) return false;
+      if (filter === 'Evening' && (!c.productId || c.schedule !== 'Evening')) return false;
       if (filter === 'due' && c.dueAmount <= 0) return false;
       if (filter === 'advance' && c.advanceAmount <= 0) return false;
       if (filter === 'vacation' && !c.isOnVacation) return false;
@@ -85,15 +94,14 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
   const handleAddCustomer = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    const route = routes.find((r) => r.schedule === schedule) || routes[0];
     addCustomer({
       name: name.trim(),
       phone: phone.trim(),
       address: address.trim(),
-      routeId: route?.id || '',
-      schedule,
-      productId,
-      quantity: Math.max(1, quantity),
+      routeId: '',
+      schedule: 'Morning',
+      productId: '',
+      quantity: 1,
       dueAmount: 0,
       advanceAmount: 0,
       isOnVacation: false,
@@ -102,7 +110,6 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
     setName('');
     setPhone('');
     setAddress('');
-    setQuantity(1);
     setShowAddModal(false);
   };
 
@@ -224,13 +231,15 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
                         )}
                       </div>
                       <p className="text-[12.5px] text-slate-500 mt-1 flex items-center gap-1.5">
-                        {c.schedule === 'Morning' ? (
-                          <Sun className="w-3.5 h-3.5 text-amber-500" />
-                        ) : (
-                          <Moon className="w-3.5 h-3.5 text-indigo-500" />
-                        )}
+                        {prod ? (
+                          c.schedule === 'Morning' ? (
+                            <Sun className="w-3.5 h-3.5 text-amber-500" />
+                          ) : (
+                            <Moon className="w-3.5 h-3.5 text-indigo-500" />
+                          )
+                        ) : null}
                         <span>
-                          {prod ? `${prod.name} (${prod.unit})` : 'No product'} × {c.quantity}
+                          {prod ? `${prod.name} (${prod.unit}) × ${c.quantity}` : 'No subscription yet'}
                         </span>
                       </p>
                     </div>
@@ -304,7 +313,7 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
             <div className="space-y-3.5">
               <div>
                 <label className="block text-[12px] font-semibold text-slate-500 mb-1">
-                  Customer Name *
+                  Name *
                 </label>
                 <input
                   type="text"
@@ -316,6 +325,144 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
                 />
               </div>
 
+              <div>
+                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                  Mobile Number *
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="10-digit mobile number"
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#15803D]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                  Address *
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="House no, street, landmark"
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#15803D] resize-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-3 rounded-full bg-[#16A34A] text-white text-[14.5px] font-semibold hover:bg-emerald-700 cursor-pointer mt-2"
+              >
+                Create Customer Profile
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Customer Profile / Edit & Lifetime Stats Modal */}
+      {editingCustomer && (() => {
+        const custOrders = orders.filter((o) => o.customerId === editingCustomer.id);
+        const deliveredOrders = custOrders.filter((o) => o.status === 'Delivered');
+        const lifetimeSales = deliveredOrders.reduce(
+          (s, o) => s + o.unitPrice * o.quantity,
+          0
+        );
+        const custPayments = payments.filter((p) => p.customerId === editingCustomer.id);
+        const totalPaid = custPayments.reduce((s, p) => s + p.amount, 0);
+
+        return (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center"
+          onClick={() =>
+            navigate(isAdminSubpage ? '/app/admin/customers' : '/app/customers')
+          }
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!editName.trim()) return;
+              const route = routes.find((r) => r.schedule === editSchedule) || routes[0];
+              updateCustomer({
+                ...editingCustomer,
+                name: editName.trim(),
+                phone: editPhone.trim(),
+                address: editAddress.trim(),
+                schedule: editSchedule,
+                routeId: route?.id || editingCustomer.routeId,
+                productId: editProductId,
+                quantity: Math.max(1, editQty),
+              });
+              navigate(isAdminSubpage ? '/app/admin/customers' : '/app/customers');
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[430px] bg-white rounded-t-3xl p-5 animate-slide-up max-h-[90vh] overflow-y-auto"
+          >
+            <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-4" />
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <h3 className="text-[18px] font-bold text-slate-900">
+                  {editingCustomer.name}
+                </h3>
+                <p className="text-[12px] text-slate-400">Selling Customer Profile</p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  navigate(isAdminSubpage ? '/app/admin/customers' : '/app/customers')
+                }
+                className="p-1 text-slate-400 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Lifetime Sales & Receivables Summary */}
+            <div className="grid grid-cols-2 gap-2.5 mb-4">
+              <div className="p-3 rounded-2xl bg-rose-50/70 border border-rose-200/70">
+                <p className="text-[11px] font-semibold text-rose-700 uppercase">
+                  Pending to Collect
+                </p>
+                <p className="text-[18px] font-extrabold text-rose-600 mt-0.5">
+                  {formatINR(editingCustomer.dueAmount)}
+                </p>
+                {editingCustomer.advanceAmount > 0 && (
+                  <p className="text-[11px] font-semibold text-emerald-700 mt-0.5">
+                    Advance: {formatINR(editingCustomer.advanceAmount)}
+                  </p>
+                )}
+              </div>
+              <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200/70">
+                <p className="text-[11px] font-semibold text-[#15803D] uppercase">
+                  Lifetime Sales
+                </p>
+                <p className="text-[18px] font-extrabold text-[#15803D] mt-0.5">
+                  {formatINR(lifetimeSales)}
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Paid: {formatINR(totalPaid)} • {deliveredOrders.length} deliveries
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                  Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-[14px]"
+                />
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[12px] font-semibold text-slate-500 mb-1">
@@ -323,10 +470,9 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
                   </label>
                   <input
                     type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="Mobile number"
-                    className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[13.5px] focus:outline-none focus:border-[#15803D]"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px]"
                   />
                 </div>
                 <div>
@@ -334,9 +480,9 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
                     Schedule
                   </label>
                   <select
-                    value={schedule}
-                    onChange={(e) => setSchedule(e.target.value as ScheduleType)}
-                    className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[13.5px] bg-white focus:outline-none focus:border-[#15803D]"
+                    value={editSchedule}
+                    onChange={(e) => setEditSchedule(e.target.value as ScheduleType)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px] bg-white"
                   >
                     <option value="Morning">Morning</option>
                     <option value="Evening">Evening</option>
@@ -350,10 +496,9 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
                 </label>
                 <input
                   type="text"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder="House no, street, landmark"
-                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#15803D]"
+                  value={editAddress}
+                  onChange={(e) => setEditAddress(e.target.value)}
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-[14px]"
                 />
               </div>
 
@@ -363,12 +508,12 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
                     Daily Product
                   </label>
                   <select
-                    value={productId}
-                    onChange={(e) => setProductId(e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[13.5px] bg-white focus:outline-none focus:border-[#15803D]"
+                    value={editProductId}
+                    onChange={(e) => setEditProductId(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px] bg-white"
                   >
                     {products.length === 0 ? (
-                      <option value="">No products yet (optional)</option>
+                      <option value="">No products yet</option>
                     ) : (
                       products.map((p) => (
                         <option key={p.id} value={p.id}>
@@ -385,83 +530,51 @@ export const CustomersScreen: React.FC<{ isAdminSubpage?: boolean }> = ({
                   <input
                     type="number"
                     min={1}
-                    value={quantity}
-                    onChange={(e) => setQuantity(Number(e.target.value))}
-                    className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[14px] font-bold text-center focus:outline-none focus:border-[#15803D]"
+                    value={editQty}
+                    onChange={(e) => setEditQty(Number(e.target.value))}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[14px] font-bold text-center"
                   />
                 </div>
               </div>
 
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/70 flex items-center justify-between">
+                <div>
+                  <p className="text-[14px] font-semibold text-slate-800">Vacation / Pause</p>
+                  <p className="text-[12px] text-slate-400">
+                    Pause daily deliveries temporarily
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const updated = {
+                      ...editingCustomer,
+                      isOnVacation: !editingCustomer.isOnVacation,
+                    };
+                    updateCustomer(updated);
+                    setEditingCustomer(updated);
+                  }}
+                  className={`px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold cursor-pointer ${
+                    editingCustomer.isOnVacation
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-emerald-100 text-emerald-700'
+                  }`}
+                >
+                  {editingCustomer.isOnVacation ? 'On Vacation' : 'Active'}
+                </button>
+              </div>
+
               <button
                 type="submit"
-                className="w-full py-3 rounded-full bg-[#16A34A] text-white text-[14.5px] font-semibold hover:bg-emerald-700 cursor-pointer mt-2"
+                className="w-full py-3 rounded-full bg-[#16A34A] hover:bg-emerald-700 text-white text-[14.5px] font-semibold cursor-pointer"
               >
-                Save Customer
+                Save Customer Changes
               </button>
             </div>
           </form>
         </div>
-      )}
-
-      {/* Customer Detail / Vacation Toggle Modal */}
-      {editingCustomer && (
-        <div
-          className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center"
-          onClick={() =>
-            navigate(isAdminSubpage ? '/app/admin/customers' : '/app/customers')
-          }
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[430px] bg-white rounded-t-3xl p-5 animate-slide-up"
-          >
-            <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-4" />
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-[17px] font-bold text-slate-900">
-                {editingCustomer.name}
-              </h3>
-              <button
-                type="button"
-                onClick={() =>
-                  navigate(isAdminSubpage ? '/app/admin/customers' : '/app/customers')
-                }
-                className="p-1 text-slate-400 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <p className="text-[13px] text-slate-500">{editingCustomer.address}</p>
-            <p className="text-[13px] text-slate-500 mt-0.5">{editingCustomer.phone}</p>
-
-            <div className="mt-4 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/70 flex items-center justify-between">
-              <div>
-                <p className="text-[14px] font-semibold text-slate-800">Vacation / Pause</p>
-                <p className="text-[12px] text-slate-400">
-                  Pause daily deliveries temporarily
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const updated = {
-                    ...editingCustomer,
-                    isOnVacation: !editingCustomer.isOnVacation,
-                  };
-                  updateCustomer(updated);
-                  setEditingCustomer(updated);
-                }}
-                className={`px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold cursor-pointer ${
-                  editingCustomer.isOnVacation
-                    ? 'bg-amber-100 text-amber-800'
-                    : 'bg-emerald-100 text-emerald-700'
-                }`}
-              >
-                {editingCustomer.isOnVacation ? 'On Vacation' : 'Active'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

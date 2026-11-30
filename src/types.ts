@@ -2,6 +2,10 @@ export type TabId = 'home' | 'deliveries' | 'bills' | 'purchase' | 'admin';
 
 export type ScheduleType = 'Morning' | 'Evening';
 
+export type SubscriptionFrequency = 'Daily' | 'Alternate' | 'Odd' | 'Even' | 'Custom';
+
+export type MeasurementUnit = 'ml' | 'lit' | 'kg' | 'gm';
+
 export type DeliveryStatus =
   | 'Pending'
   | 'Delivered'
@@ -13,6 +17,8 @@ export interface Product {
   name: string;
   unit: string;
   price: number;
+  hsnCode: string;
+  gstRate: number;
   active: boolean;
 }
 
@@ -39,6 +45,9 @@ export interface Customer {
   schedule: ScheduleType;
   productId: string;
   quantity: number;
+  subscriptionFrequency?: SubscriptionFrequency;
+  subscriptionDays?: number[];
+  subscriptionStartDate?: string;
   dueAmount: number;
   advanceAmount: number;
   isOnVacation: boolean;

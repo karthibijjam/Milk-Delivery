@@ -27,8 +27,20 @@ import {
 import { useNavigate, useParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { DoodhLogo } from '../components/DoodhLogo';
-import { AppUser, MilkPurchase, ScheduleType, UserRole } from '../types';
+import {
+  AppUser,
+  Customer,
+  DeliveryAgent,
+  MeasurementUnit,
+  Product,
+  PurchasingCustomer,
+  Route,
+  ScheduleType,
+  UserRole,
+} from '../types';
 import { formatINR, getDateISO } from '../utils/format';
+import { formatSubscriptionFrequency } from '../utils/subscription';
+import { SubscriptionModal } from '../components/SubscriptionModal';
 
 type AdminSection =
   | 'profile'
@@ -100,6 +112,7 @@ export const AdminScreen: React.FC = () => {
     users,
     customers,
     purchasingCustomers,
+    purchases,
     payments,
     currentUser,
     session,
@@ -107,8 +120,11 @@ export const AdminScreen: React.FC = () => {
     addProduct,
     updateProduct,
     addRoute,
+    updateRoute,
     addAgent,
+    updateAgent,
     addSpotOrder,
+    togglePurchasePaid,
     updateCustomer,
     addPurchasingCustomer,
     updatePurchasingCustomer,
@@ -138,14 +154,19 @@ export const AdminScreen: React.FC = () => {
   const [ownerName, setOwnerName] = useState(profile.ownerName);
   const [logoUrl, setLogoUrl] = useState(profile.logoUrl);
 
-  // Add Product modal state
+  // Add / Edit Product modal state
   const [showAddProduct, setShowAddProduct] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [prodName, setProdName] = useState('');
-  const [prodUnit, setProdUnit] = useState('500 ml');
+  const [prodQty, setProdQty] = useState('500');
+  const [prodUnitType, setProdUnitType] = useState<MeasurementUnit>('ml');
   const [prodPrice, setProdPrice] = useState('45');
+  const [prodHsn, setProdHsn] = useState('0401');
+  const [prodGst, setProdGst] = useState('0');
 
-  // Add Route modal state
+  // Add / Edit Route modal state
   const [showAddRoute, setShowAddRoute] = useState(false);
+  const [editingRoute, setEditingRoute] = useState<Route | null>(null);
   const [routeName, setRouteName] = useState('');
   const [routeSchedule, setRouteSchedule] = useState<ScheduleType>('Morning');
   const [routeAgentId, setRouteAgentId] = useState(agents[0]?.id || '');
@@ -156,8 +177,9 @@ export const AdminScreen: React.FC = () => {
     }
   }, [agents, routeAgentId]);
 
-  // Add Agent modal state
+  // Add / Edit Agent modal state
   const [showAddAgent, setShowAddAgent] = useState(false);
+  const [editingAgent, setEditingAgent] = useState<DeliveryAgent | null>(null);
   const [agentName, setAgentName] = useState('');
   const [agentPhone, setAgentPhone] = useState('');
 
@@ -191,13 +213,33 @@ export const AdminScreen: React.FC = () => {
   );
   const [settingsSaved, setSettingsSaved] = useState(false);
 
+  // Subscriptions modal state
+  const [showSubModal, setShowSubModal] = useState(false);
+  const [editingSubCustomer, setEditingSubCustomer] = useState<Customer | null>(null);
+  const [subFilter, setSubFilter] = useState<'all' | 'active' | 'paused'>('all');
+
   // Spot Order state
   const [spotCustId, setSpotCustId] = useState(customers[0]?.id || '');
   const [spotProdId, setSpotProdId] = useState(products[0]?.id || '');
   const [spotQty, setSpotQty] = useState(1);
+  const [spotPrice, setSpotPrice] = useState(products[0]?.price || 0);
   const [spotDate, setSpotDate] = useState(getDateISO(0));
   const [spotSchedule, setSpotSchedule] = useState<ScheduleType>('Morning');
+  const [spotStatus, setSpotStatus] = useState<'Delivered' | 'Pending'>('Delivered');
   const [spotSuccess, setSpotSuccess] = useState(false);
+
+  useEffect(() => {
+    if (!spotCustId && customers.length > 0) {
+      setSpotCustId(customers[0].id);
+    }
+  }, [customers, spotCustId]);
+
+  useEffect(() => {
+    if (!spotProdId && products.length > 0) {
+      setSpotProdId(products[0].id);
+      setSpotPrice(products[0].price);
+    }
+  }, [products, spotProdId]);
 
   useEffect(() => {
     if (!spotCustId && customers.length > 0) setSpotCustId(customers[0].id);
@@ -212,14 +254,15 @@ export const AdminScreen: React.FC = () => {
   const [notifyMessage, setNotifyMessage] = useState('');
   const [notifyCopied, setNotifyCopied] = useState(false);
 
-  // Purchasing Customers modal state
+  // Purchasing Customers modal & profile state
   const [showAddPurchCust, setShowAddPurchCust] = useState(false);
   const [pcName, setPcName] = useState('');
   const [pcPhone, setPcPhone] = useState('');
   const [pcAddress, setPcAddress] = useState('');
-  const [pcMilkType, setPcMilkType] = useState<MilkPurchase['milkType']>('Buffalo Milk');
-  const [pcRate, setPcRate] = useState('65');
-  const [pcSchedule, setPcSchedule] = useState<ScheduleType>('Morning');
+  const [selectedPurchCust, setSelectedPurchCust] = useState<PurchasingCustomer | null>(null);
+  const [editPcName, setEditPcName] = useState('');
+  const [editPcPhone, setEditPcPhone] = useState('');
+  const [editPcAddress, setEditPcAddress] = useState('');
 
   const handleSaveFarm = (e: React.FormEvent) => {
     e.preventDefault();
@@ -250,12 +293,28 @@ export const AdminScreen: React.FC = () => {
   const handleAddProduct = (e: React.FormEvent) => {
     e.preventDefault();
     if (!prodName.trim()) return;
-    addProduct({
-      name: prodName.trim(),
-      unit: prodUnit.trim() || '500 ml',
-      price: Math.max(1, Number(prodPrice) || 40),
-      active: true,
-    });
+    const cleanQty = Number(prodQty) > 0 ? prodQty.trim() : '1';
+    const formattedUnit = `${cleanQty} ${prodUnitType}`;
+    if (editingProduct) {
+      updateProduct({
+        ...editingProduct,
+        name: prodName.trim(),
+        unit: formattedUnit,
+        price: Math.max(1, Number(prodPrice) || 40),
+        hsnCode: prodHsn.trim() || '0401',
+        gstRate: Math.max(0, Number(prodGst) || 0),
+      });
+    } else {
+      addProduct({
+        name: prodName.trim(),
+        unit: formattedUnit,
+        price: Math.max(1, Number(prodPrice) || 40),
+        hsnCode: prodHsn.trim() || '0401',
+        gstRate: Math.max(0, Number(prodGst) || 0),
+        active: true,
+      });
+    }
+    setEditingProduct(null);
     setProdName('');
     setShowAddProduct(false);
   };
@@ -263,11 +322,21 @@ export const AdminScreen: React.FC = () => {
   const handleAddRoute = (e: React.FormEvent) => {
     e.preventDefault();
     if (!routeName.trim()) return;
-    addRoute({
-      name: routeName.trim(),
-      schedule: routeSchedule,
-      agentId: routeAgentId || agents[0]?.id || '',
-    });
+    if (editingRoute) {
+      updateRoute({
+        ...editingRoute,
+        name: routeName.trim(),
+        schedule: routeSchedule,
+        agentId: routeAgentId || '',
+      });
+    } else {
+      addRoute({
+        name: routeName.trim(),
+        schedule: routeSchedule,
+        agentId: routeAgentId || agents[0]?.id || '',
+      });
+    }
+    setEditingRoute(null);
     setRouteName('');
     setShowAddRoute(false);
   };
@@ -275,11 +344,20 @@ export const AdminScreen: React.FC = () => {
   const handleAddAgent = (e: React.FormEvent) => {
     e.preventDefault();
     if (!agentName.trim()) return;
-    addAgent({
-      name: agentName.trim(),
-      phone: agentPhone.trim(),
-      active: true,
-    });
+    if (editingAgent) {
+      updateAgent({
+        ...editingAgent,
+        name: agentName.trim(),
+        phone: agentPhone.trim(),
+      });
+    } else {
+      addAgent({
+        name: agentName.trim(),
+        phone: agentPhone.trim(),
+        active: true,
+      });
+    }
+    setEditingAgent(null);
     setAgentName('');
     setAgentPhone('');
     setShowAddAgent(false);
@@ -949,7 +1027,16 @@ export const AdminScreen: React.FC = () => {
               </p>
               <button
                 type="button"
-                onClick={() => setShowAddProduct(true)}
+                onClick={() => {
+                  setEditingProduct(null);
+                  setProdName('');
+                  setProdQty('500');
+                  setProdUnitType('ml');
+                  setProdPrice('45');
+                  setProdHsn('0401');
+                  setProdGst('0');
+                  setShowAddProduct(true);
+                }}
                 className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#15803D] cursor-pointer"
               >
                 <Plus className="w-4 h-4" /> Add Product
@@ -963,10 +1050,30 @@ export const AdminScreen: React.FC = () => {
               ) : (
                 products.map((p) => (
                   <div key={p.id} className="py-3 flex items-center justify-between">
-                    <div>
-                      <p className="text-[14.5px] font-semibold text-slate-800">{p.name}</p>
-                      <p className="text-[12px] text-slate-400">{p.unit}</p>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingProduct(p);
+                        setProdName(p.name);
+                        const match = p.unit.match(/^([\d.]+)\s*(ml|lit|kg|gm)$/i);
+                        setProdQty(match ? match[1] : '1');
+                        setProdUnitType(
+                          match ? (match[2].toLowerCase() as MeasurementUnit) : 'ml'
+                        );
+                        setProdPrice(String(p.price));
+                        setProdHsn(p.hsnCode || '0401');
+                        setProdGst(String(p.gstRate ?? 0));
+                        setShowAddProduct(true);
+                      }}
+                      className="text-left min-w-0 cursor-pointer"
+                    >
+                      <p className="text-[14.5px] font-semibold text-slate-800 hover:text-[#15803D]">
+                        {p.name}
+                      </p>
+                      <p className="text-[12px] text-slate-400">
+                        {p.unit} • HSN: {p.hsnCode || '0401'} • GST: {p.gstRate ?? 0}%
+                      </p>
+                    </button>
                     <div className="flex items-center gap-2.5">
                       <span className="text-[14.5px] font-bold text-slate-900">
                         {formatINR(p.price)}
@@ -999,7 +1106,13 @@ export const AdminScreen: React.FC = () => {
               <p className="text-[13px] font-semibold text-slate-500">{routes.length} Routes</p>
               <button
                 type="button"
-                onClick={() => setShowAddRoute(true)}
+                onClick={() => {
+                  setEditingRoute(null);
+                  setRouteName('');
+                  setRouteSchedule('Morning');
+                  setRouteAgentId(agents[0]?.id || '');
+                  setShowAddRoute(true);
+                }}
                 className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#15803D] cursor-pointer"
               >
                 <Plus className="w-4 h-4" /> Add Route
@@ -1013,14 +1126,24 @@ export const AdminScreen: React.FC = () => {
                   const ag = agents.find((a) => a.id === r.agentId);
                   return (
                     <div key={r.id} className="py-3 flex items-center justify-between">
-                      <div>
-                        <p className="text-[14.5px] font-semibold text-slate-800 capitalize">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingRoute(r);
+                          setRouteName(r.name);
+                          setRouteSchedule(r.schedule);
+                          setRouteAgentId(r.agentId || '');
+                          setShowAddRoute(true);
+                        }}
+                        className="text-left min-w-0 cursor-pointer"
+                      >
+                        <p className="text-[14.5px] font-semibold text-slate-800 capitalize hover:text-[#15803D]">
                           {r.name}
                         </p>
                         <p className="text-[12px] text-slate-400">
-                          {r.schedule} • {ag?.name || 'Unassigned'}
+                          {r.schedule} • {ag?.name || 'Unassigned'} • Tap to edit
                         </p>
-                      </div>
+                      </button>
                       <span className="text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#15803D]">
                         {r.schedule}
                       </span>
@@ -1105,7 +1228,12 @@ export const AdminScreen: React.FC = () => {
               </p>
               <button
                 type="button"
-                onClick={() => setShowAddAgent(true)}
+                onClick={() => {
+                  setEditingAgent(null);
+                  setAgentName('');
+                  setAgentPhone('');
+                  setShowAddAgent(true);
+                }}
                 className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#15803D] cursor-pointer"
               >
                 <Plus className="w-4 h-4" /> Add Delivery Boy
@@ -1119,13 +1247,32 @@ export const AdminScreen: React.FC = () => {
               ) : (
                 agents.map((a) => (
                   <div key={a.id} className="py-3 flex items-center justify-between">
-                    <div>
-                      <p className="text-[14.5px] font-semibold text-slate-800">{a.name}</p>
-                      <p className="text-[12px] text-slate-400">{a.phone}</p>
-                    </div>
-                    <span className="text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
-                      Active
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingAgent(a);
+                        setAgentName(a.name);
+                        setAgentPhone(a.phone);
+                        setShowAddAgent(true);
+                      }}
+                      className="text-left min-w-0 cursor-pointer"
+                    >
+                      <p className="text-[14.5px] font-semibold text-slate-800 hover:text-[#15803D]">
+                        {a.name}
+                      </p>
+                      <p className="text-[12px] text-slate-400">{a.phone || 'No phone'} • Tap to edit</p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateAgent({ ...a, active: !a.active })}
+                      className={`text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full cursor-pointer ${
+                        a.active
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {a.active ? 'Active' : 'Inactive'}
+                    </button>
                   </div>
                 ))
               )}
@@ -1147,6 +1294,8 @@ export const AdminScreen: React.FC = () => {
                 quantity: spotQty,
                 date: spotDate,
                 schedule: spotSchedule,
+                status: spotStatus,
+                unitPrice: spotPrice,
               });
               setSpotSuccess(true);
             }}
@@ -1185,7 +1334,12 @@ export const AdminScreen: React.FC = () => {
               </label>
               <select
                 value={spotProdId}
-                onChange={(e) => setSpotProdId(e.target.value)}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSpotProdId(nextId);
+                  const found = products.find((p) => p.id === nextId);
+                  if (found) setSpotPrice(found.price);
+                }}
                 className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] bg-white"
               >
                 {products.length === 0 ? (
@@ -1239,6 +1393,35 @@ export const AdminScreen: React.FC = () => {
               </div>
             </div>
 
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                  Unit Price (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={spotPrice}
+                  onChange={(e) => setSpotPrice(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[14px] font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                  Sale Status
+                </label>
+                <select
+                  value={spotStatus}
+                  onChange={(e) => setSpotStatus(e.target.value as 'Delivered' | 'Pending')}
+                  className="w-full border border-slate-200 rounded-xl px-2.5 py-2 text-[13px] bg-white font-semibold"
+                >
+                  <option value="Delivered">Immediate (Delivered)</option>
+                  <option value="Pending">Route Delivery (Pending)</option>
+                </select>
+              </div>
+            </div>
+
             <button
               type="submit"
               disabled={!spotCustId || !spotProdId}
@@ -1251,44 +1434,117 @@ export const AdminScreen: React.FC = () => {
       )}
 
       {/* Sub-page: Subscriptions */}
-      {activeSection === 'subscriptions' && (
-        <div className="px-4 mt-2 space-y-2.5">
-          {customers.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-[13.5px] text-slate-400">
-              No active customer subscriptions yet.
-            </div>
-          ) : (
-            customers.map((c) => {
-              const prod = products.find((p) => p.id === c.productId);
-              return (
-                <div
-                  key={c.id}
-                  className="bg-white rounded-2xl border border-slate-200/80 p-4 flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0">
-                    <p className="text-[15px] font-bold text-slate-900 truncate">{c.name}</p>
-                    <p className="text-[12.5px] text-slate-500 mt-0.5">
-                      {c.schedule} • {prod ? `${prod.name} (${prod.unit})` : 'No product'} ×{' '}
-                      {c.quantity}
-                    </p>
-                  </div>
+      {activeSection === 'subscriptions' && (() => {
+        const filteredSubs = customers.filter((c) => {
+          if (subFilter === 'active') return !c.isOnVacation && Boolean(c.productId);
+          if (subFilter === 'paused') return c.isOnVacation;
+          return true;
+        });
+
+        return (
+          <div className="px-4 mt-2 space-y-3">
+            {/* Header Bar: Filter + Add Subscription */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="bg-emerald-100/70 p-1 rounded-full flex items-center gap-0.5">
+                {(['all', 'active', 'paused'] as const).map((f) => (
                   <button
+                    key={f}
                     type="button"
-                    onClick={() => updateCustomer({ ...c, isOnVacation: !c.isOnVacation })}
-                    className={`shrink-0 px-3 py-1 rounded-full text-[12px] font-semibold cursor-pointer ${
-                      c.isOnVacation
-                        ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                        : 'bg-emerald-50 text-[#15803D] border border-emerald-200'
+                    onClick={() => setSubFilter(f)}
+                    className={`px-3 py-1 rounded-full text-[11.5px] font-semibold capitalize cursor-pointer ${
+                      subFilter === f
+                        ? 'bg-white text-[#15803D] shadow-sm'
+                        : 'text-emerald-900/70'
                     }`}
                   >
-                    {c.isOnVacation ? 'Paused' : 'Active'}
+                    {f}
                   </button>
-                </div>
-              );
-            })
-          )}
-        </div>
-      )}
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingSubCustomer(null);
+                  setShowSubModal(true);
+                }}
+                disabled={customers.length === 0}
+                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full bg-[#15803D] text-white text-[12px] font-bold shadow-sm disabled:opacity-50 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add / Manage</span>
+              </button>
+            </div>
+
+            {filteredSubs.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-[13.5px] text-slate-400">
+                No customer subscriptions match this filter.
+              </div>
+            ) : (
+              filteredSubs.map((c) => {
+                const prod = products.find((p) => p.id === c.productId);
+                return (
+                  <div
+                    key={c.id}
+                    className="bg-white rounded-2xl border border-slate-200/80 p-4 flex items-center justify-between gap-3"
+                  >
+                    <div
+                      onClick={() => navigate(`/app/admin/customers/${c.id}`)}
+                      className="min-w-0 cursor-pointer flex-1"
+                    >
+                      <p className="text-[15px] font-bold text-slate-900 truncate">
+                        {c.name}
+                      </p>
+                      <p className="text-[12.5px] text-slate-500 mt-0.5">
+                        {c.schedule} •{' '}
+                        {prod ? `${prod.name} (${prod.unit}) × ${c.quantity}` : 'No product'}
+                      </p>
+                      <span className="inline-block mt-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                        {formatSubscriptionFrequency(c)}
+                      </span>
+                    </div>
+                    <div className="flex flex-col items-end gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => updateCustomer({ ...c, isOnVacation: !c.isOnVacation })}
+                        className={`px-3 py-1 rounded-full text-[11.5px] font-semibold cursor-pointer ${
+                          c.isOnVacation
+                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                            : 'bg-emerald-50 text-[#15803D] border border-emerald-200'
+                        }`}
+                      >
+                        {c.isOnVacation ? 'Paused' : 'Active'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSubCustomer(c);
+                          setShowSubModal(true);
+                        }}
+                        className="text-[11.5px] font-bold text-[#15803D] hover:underline cursor-pointer"
+                      >
+                        Edit Schedule
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+
+            <SubscriptionModal
+              isOpen={showSubModal}
+              onClose={() => {
+                setShowSubModal(false);
+                setEditingSubCustomer(null);
+              }}
+              customers={customers}
+              products={products}
+              routes={routes}
+              initialCustomer={editingSubCustomer}
+              onSave={(updated) => updateCustomer(updated)}
+            />
+          </div>
+        );
+      })()}
 
       {/* Sub-page: Payments Received */}
       {activeSection === 'payments' && (
@@ -1340,30 +1596,48 @@ export const AdminScreen: React.FC = () => {
                   No purchasing customers (farmers) added yet.
                 </p>
               ) : (
-                purchasingCustomers.map((pc) => (
-                  <div key={pc.id} className="py-3 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-[14.5px] font-semibold text-slate-800 truncate">
-                        {pc.name}
-                      </p>
-                      <p className="text-[12px] text-slate-400 mt-0.5 truncate">
-                        {pc.schedule} • {pc.milkType} • ₹{pc.defaultRate}/L
-                        {pc.phone ? ` • ${pc.phone}` : ''}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => updatePurchasingCustomer({ ...pc, active: !pc.active })}
-                      className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full cursor-pointer shrink-0 ${
-                        pc.active
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-slate-100 text-slate-500'
-                      }`}
+                purchasingCustomers.map((pc) => {
+                  const farmerPurchases = purchases.filter(
+                    (p) =>
+                      p.farmerId === pc.id ||
+                      p.farmerName.toLowerCase() === pc.name.toLowerCase()
+                  );
+                  const pendingAmt = farmerPurchases
+                    .filter((p) => p.paymentStatus === 'Pending')
+                    .reduce((s, p) => s + p.totalAmount, 0);
+                  const lifetimeAmt = farmerPurchases.reduce((s, p) => s + p.totalAmount, 0);
+
+                  return (
+                    <div
+                      key={pc.id}
+                      onClick={() => navigate(`/app/admin/purchasing-customers/${pc.id}`)}
+                      className="py-3 flex items-center justify-between gap-2 cursor-pointer hover:bg-slate-50/70 px-1 rounded-xl"
                     >
-                      {pc.active ? 'Active' : 'Inactive'}
-                    </button>
-                  </div>
-                ))
+                      <div className="min-w-0">
+                        <p className="text-[14.5px] font-semibold text-slate-800 truncate">
+                          {pc.name}
+                        </p>
+                        <p className="text-[12px] text-slate-400 mt-0.5 truncate">
+                          {pc.phone || 'No mobile'} {pc.address ? `• ${pc.address}` : ''}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        {pendingAmt > 0 ? (
+                          <p className="text-[13px] font-bold text-amber-600">
+                            Pay {formatINR(pendingAmt)}
+                          </p>
+                        ) : (
+                          <p className="text-[12px] font-semibold text-emerald-600">
+                            Settled
+                          </p>
+                        )}
+                        <p className="text-[11px] text-slate-400">
+                          LTV: {formatINR(lifetimeAmt)}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })
               )}
             </div>
           </section>
@@ -1371,13 +1645,25 @@ export const AdminScreen: React.FC = () => {
       )}
 
       {/* Sub-page: Notify Customers */}
-      {activeSection === 'notify' && (
+      {activeSection === 'notify' && (() => {
+        const targetCount = customers.filter((c) => {
+          if (notifyGroup === 'Morning') return c.schedule === 'Morning';
+          if (notifyGroup === 'Evening') return c.schedule === 'Evening';
+          if (notifyGroup === 'Due') return c.dueAmount > 0;
+          return true;
+        }).length;
+        return (
         <div className="px-4 mt-2">
           <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3.5">
             <div>
-              <label className="block text-[12px] font-semibold text-slate-500 mb-1.5">
-                Target Group
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-[12px] font-semibold text-slate-500">
+                  Target Group
+                </label>
+                <span className="text-[11.5px] font-semibold text-[#15803D]">
+                  {targetCount} {targetCount === 1 ? 'customer' : 'customers'}
+                </span>
+              </div>
               <div className="grid grid-cols-4 gap-1.5">
                 {(['All', 'Morning', 'Evening', 'Due'] as const).map((g) => (
                   <button
@@ -1423,7 +1709,8 @@ export const AdminScreen: React.FC = () => {
             </button>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Sub-page: Settings */}
       {activeSection === 'settings' && (
@@ -1748,7 +2035,9 @@ export const AdminScreen: React.FC = () => {
           >
             <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-4" />
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-[17px] font-bold text-slate-900">Add Product</h3>
+              <h3 className="text-[17px] font-bold text-slate-900">
+                {editingProduct ? 'Edit Product' : 'Add Product'}
+              </h3>
               <button
                 type="button"
                 onClick={() => setShowAddProduct(false)}
@@ -1758,36 +2047,100 @@ export const AdminScreen: React.FC = () => {
               </button>
             </div>
             <div className="space-y-3">
-              <input
-                type="text"
-                required
-                value={prodName}
-                onChange={(e) => setProdName(e.target.value)}
-                placeholder="Product Name (e.g. Buffalo Milk)"
-                className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px]"
-              />
-              <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                  Product Name *
+                </label>
                 <input
                   type="text"
-                  value={prodUnit}
-                  onChange={(e) => setProdUnit(e.target.value)}
-                  placeholder="Unit (e.g. 500 ml)"
+                  required
+                  value={prodName}
+                  onChange={(e) => setProdName(e.target.value)}
+                  placeholder="e.g. Buffalo Milk"
                   className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px]"
                 />
-                <input
-                  type="number"
-                  min={1}
-                  value={prodPrice}
-                  onChange={(e) => setProdPrice(e.target.value)}
-                  placeholder="Price ₹"
-                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px]"
-                />
+              </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Quantity *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    step="any"
+                    min={0.1}
+                    value={prodQty}
+                    onChange={(e) => setProdQty(e.target.value)}
+                    placeholder="500"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[14px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Unit *
+                  </label>
+                  <select
+                    value={prodUnitType}
+                    onChange={(e) => setProdUnitType(e.target.value as MeasurementUnit)}
+                    className="w-full border border-slate-200 rounded-xl px-2.5 py-2.5 text-[14px] bg-white"
+                  >
+                    <option value="ml">ml</option>
+                    <option value="lit">lit</option>
+                    <option value="kg">kg</option>
+                    <option value="gm">gm</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Price (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    step="any"
+                    value={prodPrice}
+                    onChange={(e) => setProdPrice(e.target.value)}
+                    placeholder="45"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[14px]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    HSN Code
+                  </label>
+                  <input
+                    type="text"
+                    value={prodHsn}
+                    onChange={(e) => setProdHsn(e.target.value)}
+                    placeholder="0401"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[14px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    GST %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={28}
+                    step="0.5"
+                    value={prodGst}
+                    onChange={(e) => setProdGst(e.target.value)}
+                    placeholder="0"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[14px]"
+                  />
+                </div>
               </div>
               <button
                 type="submit"
                 className="w-full py-3 rounded-full bg-[#16A34A] text-white text-[14.5px] font-semibold cursor-pointer"
               >
-                Add Product
+                {editingProduct ? 'Save Product' : 'Add Product'}
               </button>
             </div>
           </form>
@@ -1807,7 +2160,9 @@ export const AdminScreen: React.FC = () => {
           >
             <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-4" />
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-[17px] font-bold text-slate-900">Add Route</h3>
+              <h3 className="text-[17px] font-bold text-slate-900">
+                {editingRoute ? 'Edit Route' : 'Add Route'}
+              </h3>
               <button
                 type="button"
                 onClick={() => setShowAddRoute(false)}
@@ -1854,14 +2209,14 @@ export const AdminScreen: React.FC = () => {
                 type="submit"
                 className="w-full py-3 rounded-full bg-[#16A34A] text-white text-[14.5px] font-semibold cursor-pointer"
               >
-                Add Route
+                {editingRoute ? 'Save Route' : 'Add Route'}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Add Purchasing Customer Modal */}
+      {/* Add Purchasing Customer Modal (Name, Mobile Number, Address only) */}
       {showAddPurchCust && (
         <div
           className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center"
@@ -1875,9 +2230,9 @@ export const AdminScreen: React.FC = () => {
                 name: pcName.trim(),
                 phone: pcPhone.trim(),
                 address: pcAddress.trim(),
-                milkType: pcMilkType,
-                defaultRate: Math.max(1, Number(pcRate) || 60),
-                schedule: pcSchedule,
+                milkType: 'Buffalo Milk',
+                defaultRate: 0,
+                schedule: 'Morning',
                 active: true,
               });
               setPcName('');
@@ -1902,68 +2257,214 @@ export const AdminScreen: React.FC = () => {
               </button>
             </div>
             <div className="space-y-3">
-              <input
-                type="text"
-                required
-                value={pcName}
-                onChange={(e) => setPcName(e.target.value)}
-                placeholder="Farmer / Supplier Name *"
-                className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px]"
-              />
-              <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                  Name *
+                </label>
                 <input
-                  type="tel"
-                  value={pcPhone}
-                  onChange={(e) => setPcPhone(e.target.value)}
-                  placeholder="Mobile Number"
+                  type="text"
+                  required
+                  value={pcName}
+                  onChange={(e) => setPcName(e.target.value)}
+                  placeholder="Farmer / Supplier Name"
                   className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px]"
                 />
-                <select
-                  value={pcSchedule}
-                  onChange={(e) => setPcSchedule(e.target.value as ScheduleType)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[14px] bg-white"
-                >
-                  <option value="Morning">Morning</option>
-                  <option value="Evening">Evening</option>
-                </select>
               </div>
-              <input
-                type="text"
-                value={pcAddress}
-                onChange={(e) => setPcAddress(e.target.value)}
-                placeholder="Village / Address"
-                className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px]"
-              />
-              <div className="grid grid-cols-2 gap-3">
-                <select
-                  value={pcMilkType}
-                  onChange={(e) => setPcMilkType(e.target.value as MilkPurchase['milkType'])}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[14px] bg-white"
-                >
-                  <option value="Buffalo Milk">Buffalo Milk</option>
-                  <option value="Cow Milk">Cow Milk</option>
-                  <option value="Mixed Milk">Mixed Milk</option>
-                </select>
+              <div>
+                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                  Mobile Number *
+                </label>
                 <input
-                  type="number"
-                  min={1}
-                  step="0.5"
-                  value={pcRate}
-                  onChange={(e) => setPcRate(e.target.value)}
-                  placeholder="Default Rate ₹/L"
+                  type="tel"
+                  required
+                  value={pcPhone}
+                  onChange={(e) => setPcPhone(e.target.value)}
+                  placeholder="10-digit mobile number"
                   className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px]"
+                />
+              </div>
+              <div>
+                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                  Address *
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  value={pcAddress}
+                  onChange={(e) => setPcAddress(e.target.value)}
+                  placeholder="Village / Address"
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] resize-none"
                 />
               </div>
               <button
                 type="submit"
                 className="w-full py-3 rounded-full bg-[#16A34A] text-white text-[14.5px] font-semibold cursor-pointer"
               >
-                Save Purchasing Customer
+                Create Purchasing Profile
               </button>
             </div>
           </form>
         </div>
       )}
+
+      {/* Purchasing Customer Profile Modal */}
+      {selectedPurchCust && (() => {
+        const farmerPurchases = purchases.filter(
+          (p) =>
+            p.farmerId === selectedPurchCust.id ||
+            p.farmerName.toLowerCase() === selectedPurchCust.name.toLowerCase()
+        );
+        const lifetimePurchase = farmerPurchases.reduce((s, p) => s + p.totalAmount, 0);
+        const pendingPayable = farmerPurchases
+          .filter((p) => p.paymentStatus === 'Pending')
+          .reduce((s, p) => s + p.totalAmount, 0);
+        const paidToFarmer = lifetimePurchase - pendingPayable;
+        const totalLitres = farmerPurchases.reduce((s, p) => s + p.quantityLitres, 0);
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center"
+            onClick={() => setSelectedPurchCust(null)}
+          >
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!editPcName.trim()) return;
+                updatePurchasingCustomer({
+                  ...selectedPurchCust,
+                  name: editPcName.trim(),
+                  phone: editPcPhone.trim(),
+                  address: editPcAddress.trim(),
+                });
+                setSelectedPurchCust(null);
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[430px] bg-white rounded-t-3xl p-5 animate-slide-up max-h-[90vh] overflow-y-auto"
+            >
+              <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-4" />
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h3 className="text-[18px] font-bold text-slate-900">
+                    {selectedPurchCust.name}
+                  </h3>
+                  <p className="text-[12px] text-slate-400">Purchasing Customer Profile</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPurchCust(null)}
+                  className="p-1 text-slate-400 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Lifetime Purchase & Payable Summary */}
+              <div className="grid grid-cols-2 gap-2.5 mb-4">
+                <div className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200/70">
+                  <p className="text-[11px] font-semibold text-amber-800 uppercase">
+                    Pending to Pay
+                  </p>
+                  <p className="text-[18px] font-extrabold text-amber-600 mt-0.5">
+                    {formatINR(pendingPayable)}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Paid: {formatINR(paidToFarmer)}
+                  </p>
+                </div>
+                <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200/70">
+                  <p className="text-[11px] font-semibold text-[#15803D] uppercase">
+                    Lifetime Purchase
+                  </p>
+                  <p className="text-[18px] font-extrabold text-[#15803D] mt-0.5">
+                    {formatINR(lifetimePurchase)}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {totalLitres.toFixed(1)} L • {farmerPurchases.length} entries
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editPcName}
+                    onChange={(e) => setEditPcName(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-[14px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Mobile Number
+                  </label>
+                  <input
+                    type="tel"
+                    value={editPcPhone}
+                    onChange={(e) => setEditPcPhone(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-[14px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Address
+                  </label>
+                  <input
+                    type="text"
+                    value={editPcAddress}
+                    onChange={(e) => setEditPcAddress(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-[14px]"
+                  />
+                </div>
+
+                {farmerPurchases.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100">
+                    <p className="text-[12px] font-bold text-slate-700 mb-2">
+                      Recent Purchases
+                    </p>
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                      {farmerPurchases.slice(0, 10).map((fp) => (
+                        <div
+                          key={fp.id}
+                          className="px-3 py-2 rounded-xl bg-slate-50 flex items-center justify-between text-[12px]"
+                        >
+                          <div>
+                            <p className="font-semibold text-slate-800">
+                              {fp.date} • {fp.milkType} ({fp.quantityLitres} L)
+                            </p>
+                            <p className="text-slate-400">{formatINR(fp.totalAmount)}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => togglePurchasePaid(fp.id)}
+                            className={`px-2 py-0.5 rounded-full font-semibold cursor-pointer ${
+                              fp.paymentStatus === 'Paid'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-amber-100 text-amber-700'
+                            }`}
+                          >
+                            {fp.paymentStatus}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full py-3 rounded-full bg-[#16A34A] text-white text-[14.5px] font-semibold cursor-pointer"
+                >
+                  Save Profile
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       {/* Add Delivery Boy Modal */}
       {showAddAgent && (
@@ -1978,7 +2479,9 @@ export const AdminScreen: React.FC = () => {
           >
             <div className="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-4" />
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-[17px] font-bold text-slate-900">Add Delivery Boy</h3>
+              <h3 className="text-[17px] font-bold text-slate-900">
+                {editingAgent ? 'Edit Delivery Boy' : 'Add Delivery Boy'}
+              </h3>
               <button
                 type="button"
                 onClick={() => setShowAddAgent(false)}
@@ -2007,7 +2510,7 @@ export const AdminScreen: React.FC = () => {
                 type="submit"
                 className="w-full py-3 rounded-full bg-[#16A34A] text-white text-[14.5px] font-semibold cursor-pointer"
               >
-                Add Delivery Boy
+                {editingAgent ? 'Save Delivery Boy' : 'Add Delivery Boy'}
               </button>
             </div>
           </form>

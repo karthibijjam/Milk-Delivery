@@ -12,6 +12,8 @@ import { HomeScreen } from './screens/HomeScreen';
 import { DeliveriesScreen } from './screens/DeliveriesScreen';
 import { BillsScreen } from './screens/BillsScreen';
 import { CustomersScreen } from './screens/CustomersScreen';
+import { SellingCustomerDetailScreen } from './screens/SellingCustomerDetailScreen';
+import { PurchasingCustomerDetailScreen } from './screens/PurchasingCustomerDetailScreen';
 import { PurchaseScreen } from './screens/PurchaseScreen';
 import { AdminScreen } from './screens/AdminScreen';
 import { ReportsScreen } from './screens/ReportsScreen';
@@ -62,7 +64,11 @@ const ProtectedAppShell: React.FC = () => {
             <Route path="customers/:customerId" element={<Navigate to="/app/admin/customers" replace />} />
             <Route path="admin" element={<AdminScreen />} />
             <Route path="admin/customers" element={<CustomersScreen isAdminSubpage />} />
-            <Route path="admin/customers/:customerId" element={<CustomersScreen isAdminSubpage />} />
+            <Route path="admin/customers/:customerId" element={<SellingCustomerDetailScreen />} />
+            <Route
+              path="admin/purchasing-customers/:farmerId"
+              element={<PurchasingCustomerDetailScreen />}
+            />
             <Route path="admin/reports" element={<ReportsScreen />} />
             <Route path="admin/reports/:reportType" element={<ReportsScreen />} />
             <Route path="admin/:section" element={<AdminScreen />} />

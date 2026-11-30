@@ -283,6 +283,19 @@ export const BillsScreen: React.FC = () => {
                   className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[16px] font-bold text-slate-900 focus:outline-none focus:border-[#15803D]"
                   placeholder="Enter amount"
                 />
+                {Number(payAmount) > 0 && (
+                  <p className="text-[11.5px] font-semibold mt-1">
+                    {Number(payAmount) > payingCustomer.dueAmount ? (
+                      <span className="text-emerald-600">
+                        {formatINR(Number(payAmount) - payingCustomer.dueAmount)} will be credited as Advance
+                      </span>
+                    ) : (
+                      <span className="text-slate-500">
+                        Remaining Due: {formatINR(payingCustomer.dueAmount - Number(payAmount))}
+                      </span>
+                    )}
+                  </p>
+                )}
               </div>
 
               <div>

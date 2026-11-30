@@ -24,6 +24,7 @@ export const HomeScreen: React.FC = () => {
     customers,
     orders,
     payments,
+    purchases,
     agents,
     baseMonthBill,
     setActiveTab,
@@ -39,6 +40,12 @@ export const HomeScreen: React.FC = () => {
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
   const [showCancelledModal, setShowCancelledModal] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+
+  // Part 2: Purchase dashboard state
+  const [purchaseScope, setPurchaseScope] = useState<'All' | ScheduleType>('All');
+  const [purchaseMonth, setPurchaseMonth] = useState(getCurrentMonthISO);
+  const [purchaseDateOffset, setPurchaseDateOffset] = useState(0);
+  const [purchaseScheduleTab, setPurchaseScheduleTab] = useState<ScheduleType>('Morning');
 
   const selectedDateISO = getDateISO(dateOffset);
 
@@ -59,8 +66,17 @@ export const HomeScreen: React.FC = () => {
       )
       .reduce((sum, o) => sum + o.unitPrice * o.quantity, 0);
 
+    const scopeCustomerIds =
+      paymentScope === 'All'
+        ? null
+        : new Set(customers.filter((c) => c.schedule === paymentScope).map((c) => c.id));
+
     const received = payments
-      .filter((p) => p.date.startsWith(selectedMonth))
+      .filter(
+        (p) =>
+          p.date.startsWith(selectedMonth) &&
+          (!scopeCustomerIds || scopeCustomerIds.has(p.customerId))
+      )
       .reduce((sum, p) => sum + p.amount, 0);
     const activeBase = selectedMonth === currentMonth ? baseMonthBill : 0;
     const scopeBase =
@@ -71,6 +87,49 @@ export const HomeScreen: React.FC = () => {
     const pending = Math.max(0, billSoFar - received);
     return { billSoFar, received, pending };
   }, [orders, payments, paymentScope, baseMonthBill, selectedMonth]);
+
+  // Purchase Payments & Quick Glance calculations
+  const purchaseStats = useMemo(() => {
+    const monthPurchases = purchases.filter(
+      (p) =>
+        p.date.startsWith(purchaseMonth) &&
+        (purchaseScope === 'All' || p.schedule === purchaseScope)
+    );
+    const totalPurchase = monthPurchases.reduce((s, p) => s + p.totalAmount, 0);
+    const paid = monthPurchases
+      .filter((p) => p.paymentStatus === 'Paid')
+      .reduce((s, p) => s + p.totalAmount, 0);
+    const pending = Math.max(0, totalPurchase - paid);
+    const totalLitres = monthPurchases.reduce((s, p) => s + p.quantityLitres, 0);
+    const pendingRecords = monthPurchases.filter((p) => p.paymentStatus === 'Pending').length;
+    const uniqueFarmers = new Set(monthPurchases.map((p) => p.farmerName.toLowerCase())).size;
+    return { totalPurchase, paid, pending, totalLitres, pendingRecords, uniqueFarmers };
+  }, [purchases, purchaseMonth, purchaseScope]);
+
+  const purchaseDateISO = getDateISO(purchaseDateOffset);
+  const purchaseProgress = useMemo(() => {
+    const map = new Map<
+      string,
+      { milkType: string; litres: number; totalAmt: number; count: number; paidCount: number }
+    >();
+    purchases
+      .filter((p) => p.date === purchaseDateISO && p.schedule === purchaseScheduleTab)
+      .forEach((p) => {
+        const cur = map.get(p.milkType) || {
+          milkType: p.milkType,
+          litres: 0,
+          totalAmt: 0,
+          count: 0,
+          paidCount: 0,
+        };
+        cur.litres += p.quantityLitres;
+        cur.totalAmt += p.totalAmount;
+        cur.count += 1;
+        if (p.paymentStatus === 'Paid') cur.paidCount += 1;
+        map.set(p.milkType, cur);
+      });
+    return Array.from(map.values());
+  }, [purchases, purchaseDateISO, purchaseScheduleTab]);
 
   // Quick Glance calculations
   const quickGlance = useMemo(() => {
@@ -233,6 +292,14 @@ export const HomeScreen: React.FC = () => {
       </header>
 
       <div className="px-4 space-y-5 mt-4">
+        {/* Part 1 Header: Sales */}
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-bold uppercase tracking-widest text-[#15803D] bg-emerald-100/80 px-2.5 py-1 rounded-full">
+            Part 1 • Sales
+          </span>
+          <span className="text-[12px] text-slate-400 font-medium">Customer Deliveries & Billing</span>
+        </div>
+
         {/* Payments Section */}
         <section>
           <h2 className="text-[17px] font-bold text-slate-900 mb-2.5">Payments</h2>
@@ -532,6 +599,183 @@ export const HomeScreen: React.FC = () => {
             )}
           </div>
         </section>
+
+        {/* Part 2 Divider: Purchase */}
+        <div className="pt-3 border-t border-slate-200/90 flex items-center justify-between">
+          <span className="text-[11px] font-bold uppercase tracking-widest text-[#15803D] bg-emerald-100/80 px-2.5 py-1 rounded-full">
+            Part 2 • Purchase
+          </span>
+          <span className="text-[12px] text-slate-400 font-medium">Farmer Milk Procurement</span>
+        </div>
+
+        {/* Purchase Payments Section */}
+        <section>
+          <h2 className="text-[17px] font-bold text-slate-900 mb-2.5">Purchase Payments</h2>
+          <div className="flex items-center justify-between mb-3">
+            <button
+              type="button"
+              onClick={() =>
+                setPurchaseScope((prev) =>
+                  prev === 'All' ? 'Morning' : prev === 'Morning' ? 'Evening' : 'All'
+                )
+              }
+              className="inline-flex items-center gap-1.5 bg-emerald-100/70 hover:bg-emerald-100 text-emerald-900 text-[13px] font-semibold px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+            >
+              <span>{purchaseScope}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-emerald-700" />
+            </button>
+
+            <MonthPicker value={purchaseMonth} onChange={setPurchaseMonth} />
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-[0_1px_4px_rgba(15,23,42,0.03)]">
+            <div className="flex items-center justify-between">
+              <span className="text-[13px] font-medium text-slate-500">Total Purchase</span>
+              <span className="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-600 text-[12px] font-semibold px-2.5 py-0.5 rounded-full border border-emerald-100">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                Live
+              </span>
+            </div>
+            <div className="text-[28px] font-extrabold text-slate-900 tracking-tight mt-0.5">
+              {formatINR(purchaseStats.totalPurchase)}
+            </div>
+
+            <div className="border-t border-slate-100 mt-3.5 pt-3 grid grid-cols-2 divide-x divide-slate-100">
+              <div className="pr-3">
+                <p className="text-[12px] text-slate-500 font-medium">Paid</p>
+                <p className="text-[16px] font-bold text-emerald-600 mt-0.5">
+                  {formatINR(purchaseStats.paid)}
+                </p>
+              </div>
+              <div className="pl-4">
+                <p className="text-[12px] text-slate-500 font-medium">Pending</p>
+                <p className="text-[16px] font-bold text-amber-600 mt-0.5">
+                  {formatINR(purchaseStats.pending)}
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Purchase Quick Glance */}
+        <section>
+          <h2 className="text-[17px] font-bold text-slate-900 mb-2.5">Purchase Quick Glance</h2>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => navigate('/app/purchase')}
+              className="text-left bg-white rounded-2xl border border-amber-200/80 p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.02)] hover:border-amber-300 transition-colors cursor-pointer"
+            >
+              <p className="text-[12.5px] font-medium text-slate-500">Pending Payout</p>
+              <div className="flex items-center justify-between mt-1">
+                <span className="text-[18px] font-extrabold text-amber-600 tracking-tight">
+                  {formatINR(purchaseStats.pending)}
+                </span>
+                <ChevronRight className="w-4 h-4 text-amber-500 shrink-0" />
+              </div>
+              <p className="text-[12px] text-slate-400 mt-1 font-medium">
+                {purchaseStats.pendingRecords} Pending Bills
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate('/app/purchase')}
+              className="text-left bg-white rounded-2xl border border-emerald-200/80 p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.02)] hover:border-emerald-300 transition-colors cursor-pointer"
+            >
+              <p className="text-[12.5px] font-medium text-slate-500">Milk Collected</p>
+              <div className="flex items-center justify-between mt-1">
+                <span className="text-[18px] font-extrabold text-emerald-600 tracking-tight">
+                  {purchaseStats.totalLitres.toFixed(1)} L
+                </span>
+                <ChevronRight className="w-4 h-4 text-emerald-500 shrink-0" />
+              </div>
+              <p className="text-[12px] text-slate-400 mt-1 font-medium">
+                {purchaseStats.uniqueFarmers} Farmers
+              </p>
+            </button>
+          </div>
+        </section>
+
+        {/* Purchase Data by Milk Type */}
+        <section>
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h2 className="text-[17px] font-bold text-slate-900 leading-tight">
+                Milk Procured
+              </h2>
+              <p className="text-[12.5px] text-slate-400 font-medium">Purchase Progress</p>
+            </div>
+            <DateStepper offsetDays={purchaseDateOffset} onChange={setPurchaseDateOffset} />
+          </div>
+
+          <div className="bg-emerald-100/70 p-1 rounded-full grid grid-cols-2 mb-3.5">
+            <button
+              type="button"
+              onClick={() => setPurchaseScheduleTab('Morning')}
+              className={`flex items-center justify-center gap-2 py-2 rounded-full text-[13.5px] font-semibold transition-all cursor-pointer ${
+                purchaseScheduleTab === 'Morning'
+                  ? 'bg-white text-[#15803D] shadow-sm'
+                  : 'text-emerald-900/70 hover:text-emerald-950'
+              }`}
+            >
+              <Sun className="w-4 h-4" />
+              <span>Morning</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPurchaseScheduleTab('Evening')}
+              className={`flex items-center justify-center gap-2 py-2 rounded-full text-[13.5px] font-semibold transition-all cursor-pointer ${
+                purchaseScheduleTab === 'Evening'
+                  ? 'bg-white text-[#15803D] shadow-sm'
+                  : 'text-emerald-900/70 hover:text-emerald-950'
+              }`}
+            >
+              <Moon className="w-4 h-4" />
+              <span>Evening</span>
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {purchaseProgress.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 text-center text-[13px] text-slate-400">
+                No {purchaseScheduleTab.toLowerCase()} purchases for this date.
+              </div>
+            ) : (
+              purchaseProgress.map((item) => {
+                const pct = item.count > 0 ? Math.round((item.paidCount / item.count) * 100) : 0;
+                return (
+                  <div
+                    key={item.milkType}
+                    className="bg-white rounded-2xl border border-slate-200/80 px-4 py-3 shadow-[0_1px_3px_rgba(15,23,42,0.02)]"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-[14.5px] font-semibold text-slate-800 leading-snug">
+                          {item.milkType}
+                        </p>
+                        <p className="text-[12px] text-slate-400 font-medium mt-0.5">
+                          {item.litres.toFixed(1)} L • {formatINR(item.totalAmt)}
+                        </p>
+                      </div>
+                      <div className="text-right min-w-[96px]">
+                        <p className="text-[13px] font-semibold text-slate-700 mb-1.5">
+                          {item.paidCount} of {item.count} Paid
+                        </p>
+                        <div className="h-1.5 w-24 bg-slate-100 rounded-full overflow-hidden ml-auto">
+                          <div
+                            className="h-full bg-[#16A34A] rounded-full transition-all duration-300"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
       </div>
 
       {/* Cancelled Orders Modal */}
@@ -601,14 +845,19 @@ export const HomeScreen: React.FC = () => {
                     No Active Deliveries Scheduled
                   </p>
                   <p className="text-[12px] text-slate-500 mt-0.5">
-                    Add products, routes, agents, and customers in Admin & Customers to see live delivery alerts.
+                    Add products, routes, agents, and customers in Admin to see live delivery alerts.
                   </p>
                 </div>
               ) : (
                 agentProgress.map(({ agent, ord, del }) => (
-                  <div
+                  <button
                     key={agent.id}
-                    className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-100"
+                    type="button"
+                    onClick={() => {
+                      setShowNotifications(false);
+                      navigate('/app/deliveries');
+                    }}
+                    className="w-full text-left p-3 rounded-xl bg-emerald-50/70 border border-emerald-100 hover:bg-emerald-100/60 transition-colors cursor-pointer"
                   >
                     <p className="text-[13.5px] font-semibold text-slate-800">
                       {scheduleTab} Route — {agent.name}
@@ -616,15 +865,52 @@ export const HomeScreen: React.FC = () => {
                     <p className="text-[12px] text-slate-500 mt-0.5">
                       {ord - del} pending out of {ord} {scheduleTab.toLowerCase()} deliveries.
                     </p>
-                  </div>
+                  </button>
                 ))
               )}
+
+              {cancelledSummary.total > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNotifications(false);
+                    setShowCancelledModal(true);
+                  }}
+                  className="w-full text-left p-3 rounded-xl bg-rose-50/70 border border-rose-100 hover:bg-rose-100/50 transition-colors cursor-pointer"
+                >
+                  <p className="text-[13.5px] font-semibold text-rose-800">
+                    {cancelledSummary.total} Cancelled Orders Today
+                  </p>
+                  <p className="text-[12px] text-rose-600 mt-0.5">
+                    {cancelledSummary.vacations} Vacations • {cancelledSummary.direct} Direct Cancel
+                  </p>
+                </button>
+              )}
+
+              {purchaseStats.pendingRecords > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNotifications(false);
+                    navigate('/app/purchase');
+                  }}
+                  className="w-full text-left p-3 rounded-xl bg-amber-50/70 border border-amber-100 hover:bg-amber-100/50 transition-colors cursor-pointer"
+                >
+                  <p className="text-[13.5px] font-semibold text-amber-900">
+                    Pending Farmer Payouts
+                  </p>
+                  <p className="text-[12px] text-amber-700 mt-0.5">
+                    {formatINR(purchaseStats.pending)} pending across {purchaseStats.pendingRecords} purchase bills.
+                  </p>
+                </button>
+              )}
+
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
                 <p className="text-[13.5px] font-semibold text-slate-800">
                   Monthly Billing Live
                 </p>
                 <p className="text-[12px] text-slate-500 mt-0.5">
-                  Current bill so far is {formatINR(paymentStats.billSoFar)}.
+                  Sales: {formatINR(paymentStats.billSoFar)} • Purchases: {formatINR(purchaseStats.totalPurchase)}
                 </p>
               </div>
             </div>
