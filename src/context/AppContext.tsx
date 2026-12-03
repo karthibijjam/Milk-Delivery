@@ -1163,23 +1163,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const cleanEmail = user.email.trim();
     const pwd = user.password?.trim();
 
-    if (supabaseAdminSignUpClient && cleanEmail && pwd) {
-      const { data, error } = await supabaseAdminSignUpClient.auth.signUp({
-        email: cleanEmail,
-        password: pwd,
-        options: {
-          data: {
-            full_name: user.name.trim(),
-            phone: user.phone.trim(),
-            role: user.role,
-          },
+    if (supabase && cleanEmail && pwd) {
+      const { data: fnData, error: fnErr } = await supabase.functions.invoke('admin-create-user', {
+        body: {
+          email: cleanEmail,
+          password: pwd,
+          name: user.name.trim(),
+          phone: user.phone.trim(),
+          role: user.role,
         },
       });
-      if (error) {
-        return { ok: false, error: error.message };
-      }
-      if (data.user?.id) {
-        userId = data.user.id;
+      if (!fnErr && fnData?.ok && fnData.userId) {
+        userId = fnData.userId;
+      } else if (supabaseAdminSignUpClient) {
+        const { data, error } = await supabaseAdminSignUpClient.auth.signUp({
+          email: cleanEmail,
+          password: pwd,
+          options: {
+            data: {
+              full_name: user.name.trim(),
+              phone: user.phone.trim(),
+              role: user.role,
+            },
+          },
+        });
+        if (error) {
+          return { ok: false, error: error.message };
+        }
+        if (data.user?.id) {
+          userId = data.user.id;
+        }
+      } else {
+        return {
+          ok: false,
+          error: fnData?.error || fnErr?.message || 'Unable to create user.',
+        };
       }
     }
 
