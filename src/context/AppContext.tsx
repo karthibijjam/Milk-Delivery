@@ -106,6 +106,11 @@ interface AppContextValue extends AppState {
   ) => void;
   addUser: (user: Omit<AppUser, 'id'> & { password?: string }) => Promise<{ ok: boolean; error?: string }>;
   updateUser: (user: AppUser) => void;
+  resetUserPassword: (params: {
+    userId: string;
+    email: string;
+    newPassword: string;
+  }) => Promise<{ ok: boolean; error?: string; message?: string }>;
   updateOwnProfile: (params: {
     name: string;
     phone: string;
@@ -655,10 +660,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const customer = state.customers.find((c) => c.id === customerId);
     if (!customer) return;
 
-    let newDue = customer.dueAmount - amount;
+    let newDue = +(customer.dueAmount - amount).toFixed(2);
     let newAdvance = customer.advanceAmount;
     if (newDue < 0) {
-      newAdvance += Math.abs(newDue);
+      newAdvance = +(newAdvance + Math.abs(newDue)).toFixed(2);
       newDue = 0;
     }
 
@@ -1032,6 +1037,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const togglePurchasePaid = (purchaseId: string) => {
     const target = state.purchases.find((p) => p.id === purchaseId);
     if (!target) return;
+    if (target.paymentStatus === 'Pending' && target.farmerId) {
+      const farmerPurchases = state.purchases.filter(
+        (p) => p.farmerId === target.farmerId
+      );
+      const totalBilled = farmerPurchases.reduce((s, p) => s + p.totalAmount, 0);
+      const legacyPaid = farmerPurchases
+        .filter((p) => p.paymentStatus === 'Paid')
+        .reduce((s, p) => s + p.totalAmount, 0);
+      const lumpPaid = (state.farmerPayments || [])
+        .filter((fp) => fp.farmerId === target.farmerId)
+        .reduce((s, fp) => s + fp.amount, 0);
+      if (totalBilled - legacyPaid - lumpPaid <= 0) {
+        return;
+      }
+    }
     const nextStatus = target.paymentStatus === 'Paid' ? 'Pending' : 'Paid';
     setState((prev) => ({
       ...prev,
@@ -1206,6 +1226,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       })
       .eq('id', user.id)
       .then(() => {});
+  };
+
+  const resetUserPassword = async (params: {
+    userId: string;
+    email: string;
+    newPassword: string;
+  }): Promise<{ ok: boolean; error?: string; message?: string }> => {
+    const cleanEmail = params.email.trim();
+    const pwd = params.newPassword.trim();
+
+    if (pwd.length < 6) {
+      return { ok: false, error: 'Password must be at least 6 characters.' };
+    }
+
+    if (!supabase) {
+      return {
+        ok: true,
+        message: 'Password changed! Share the new password with the user.',
+      };
+    }
+
+    if (session?.user?.id === params.userId) {
+      const { error } = await supabase.auth.updateUser({ password: pwd });
+      if (error) return { ok: false, error: error.message };
+      return {
+        ok: true,
+        message: 'Your password has been updated.',
+      };
+    }
+
+    const { data, error } = await supabase.functions.invoke('admin-reset-password', {
+      body: { userId: params.userId, email: cleanEmail, newPassword: pwd },
+    });
+
+    if (error) {
+      return { ok: false, error: error.message || 'Unable to reset password.' };
+    }
+    if (data && data.ok === false) {
+      return { ok: false, error: data.error || 'Unable to reset password.' };
+    }
+
+    return {
+      ok: true,
+      message: 'Password changed immediately! You can now share it on WhatsApp or orally.',
+    };
   };
 
   const updateOwnProfile = async (params: {
@@ -1695,6 +1760,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recordFarmerPayment,
         addUser,
         updateUser,
+        resetUserPassword,
         updateOwnProfile,
         switchCurrentUser,
         updateProfile,

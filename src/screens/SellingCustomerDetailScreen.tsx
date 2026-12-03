@@ -23,7 +23,7 @@ import {
 import { useNavigate, useParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { CustomerSubscription } from '../types';
-import { formatINR, formatMonthLabel, getCurrentMonthISO, pad2 } from '../utils/format';
+import { formatINR, formatMonthLabel, getCurrentMonthISO, getDateISO, pad2 } from '../utils/format';
 import { generateSalesBillPDF } from '../utils/reportGenerator';
 import { computeMonthlyLedger } from '../utils/ledger';
 import {
@@ -60,7 +60,7 @@ export const SellingCustomerDetailScreen: React.FC = () => {
   >('calendar');
   const [calMonth, setCalMonth] = useState(getCurrentMonthISO());
   const [selectedDate, setSelectedDate] = useState<string | null>(
-    new Date().toISOString().slice(0, 10)
+    getDateISO(0)
   );
   const [billMonth, setBillMonth] = useState(getCurrentMonthISO());
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
@@ -368,7 +368,7 @@ export const SellingCustomerDetailScreen: React.FC = () => {
           const [cy, cm] = calMonth.split('-').map(Number);
           const daysInMonth = new Date(cy, cm, 0).getDate();
           const firstWeekday = new Date(cy, cm - 1, 1).getDay(); // 0=Sun
-          const todayISO = new Date().toISOString().slice(0, 10);
+          const todayISO = getDateISO(0);
 
           const shiftCalMonth = (delta: number) => {
             const d = new Date(cy, cm - 1 + delta, 1);

@@ -13,6 +13,7 @@ import {
   FileSpreadsheet,
   HelpCircle,
   IndianRupee,
+  KeyRound,
   Languages,
   LogOut,
   Milk,
@@ -146,6 +147,7 @@ export const AdminScreen: React.FC = () => {
     addPlace,
     addUser,
     updateUser,
+    resetUserPassword,
     updateOwnProfile,
     logout,
   } = useApp();
@@ -209,6 +211,12 @@ export const AdminScreen: React.FC = () => {
   const [userRole, setUserRole] = useState<UserRole>('Manager');
   const [userError, setUserError] = useState('');
   const [userSaving, setUserSaving] = useState(false);
+
+  // Admin Password Reset modal state
+  const [resetPwdUser, setResetPwdUser] = useState<AppUser | null>(null);
+  const [resetNewPwd, setResetNewPwd] = useState('');
+  const [resetSaving, setResetSaving] = useState(false);
+  const [resetMsg, setResetMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Own profile state (/app/admin/profile)
   const [profName, setProfName] = useState(currentUser.name);
@@ -1227,6 +1235,19 @@ export const AdminScreen: React.FC = () => {
                           <CheckCircle2 className="w-3 h-3" /> Logged In
                         </span>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetPwdUser(u);
+                          setResetNewPwd('');
+                          setResetMsg(null);
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 hover:bg-emerald-50 hover:text-[#15803D] cursor-pointer"
+                        title="Reset Password"
+                      >
+                        <KeyRound className="w-3 h-3" />
+                        <span>Reset</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => updateUser({ ...u, active: !u.active })}
@@ -2345,6 +2366,99 @@ export const AdminScreen: React.FC = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Admin Reset User Password Modal */}
+      {resetPwdUser && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setResetPwdUser(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[430px] bg-white rounded-t-3xl sm:rounded-3xl p-5 space-y-3.5 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-[#15803D]" />
+                <div>
+                  <h3 className="text-[17px] font-bold text-slate-900">Reset User Password</h3>
+                  <p className="text-[12px] text-slate-400">
+                    {resetPwdUser.name} ({resetPwdUser.email || resetPwdUser.phone})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResetPwdUser(null)}
+                className="p-1 text-slate-400 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {resetMsg && (
+              <div
+                className={`p-2.5 rounded-xl text-[12.5px] font-semibold border ${
+                  resetMsg.type === 'ok'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'bg-rose-50 border-rose-200 text-rose-700'
+                }`}
+              >
+                {resetMsg.text}
+              </div>
+            )}
+
+            {!resetPwdUser.email && (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[12px] font-semibold text-amber-800">
+                This user has no login email configured. Add an email in Edit User first.
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setResetMsg(null);
+                setResetSaving(true);
+                const res = await resetUserPassword({
+                  userId: resetPwdUser.id,
+                  email: resetPwdUser.email,
+                  newPassword: resetNewPwd,
+                });
+                setResetSaving(false);
+                if (!res.ok) {
+                  setResetMsg({ type: 'err', text: res.error || 'Failed to reset password.' });
+                  return;
+                }
+                setResetNewPwd('');
+                setResetMsg({ type: 'ok', text: res.message || 'Password reset.' });
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                  New Password (min 6 characters)
+                </label>
+                <input
+                  type="password"
+                  minLength={6}
+                  required
+                  value={resetNewPwd}
+                  onChange={(e) => setResetNewPwd(e.target.value)}
+                  placeholder="Enter new password"
+                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#15803D]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={resetSaving || resetNewPwd.trim().length < 6 || !resetPwdUser.email}
+                className="w-full py-3 rounded-full bg-[#16A34A] hover:bg-emerald-700 disabled:opacity-50 text-white text-[14px] font-semibold cursor-pointer"
+              >
+                {resetSaving ? 'Changing Password…' : 'Set New Password'}
+              </button>
+            </form>
+          </div>
         </div>
       )}
 
