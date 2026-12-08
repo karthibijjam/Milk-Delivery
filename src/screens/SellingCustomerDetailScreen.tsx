@@ -14,6 +14,7 @@ import {
   PauseCircle,
   Phone,
   Plus,
+  Send,
   ShoppingBag,
   Sun,
   Truck,
@@ -323,14 +324,24 @@ export const SellingCustomerDetailScreen: React.FC = () => {
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => setShowCustomSaleModal(true)}
-            className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[12.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <ShoppingBag className="w-3.5 h-3.5 text-emerald-300" />
-            <span>+ Add Custom Sale (Extra Milk / Products)</span>
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCustomSaleModal(true)}
+              className="py-2.5 px-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <ShoppingBag className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <span className="truncate">+ Custom Sale</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('ledger')}
+              className="py-2.5 px-2 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-[12px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5 text-emerald-100 shrink-0" />
+              <span className="truncate">Sales Bill & Send</span>
+            </button>
+          </div>
 
           {saleNotice && (
             <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[12px] font-semibold text-emerald-700">
@@ -694,26 +705,83 @@ export const SellingCustomerDetailScreen: React.FC = () => {
             })
             .reverse();
 
-          const handleDownloadMergedBill = async () => {
+          const handleDownloadMergedBill = async (targetMonthISO = billMonth) => {
+            const [ty, tm] = targetMonthISO.split('-').map(Number);
+            const tStart = `${targetMonthISO}-01`;
+            const tLastDay = new Date(ty, tm, 0).getDate();
+            const tEnd = `${targetMonthISO}-${pad2(tLastDay)}`;
+            const targetMonthData = monthlyLedger.months.find(
+              (m) => m.monthISO === targetMonthISO
+            );
+            const tPrevBilled = deliveredOrders
+              .filter((o) => o.date < tStart)
+              .reduce((s, o) => s + getOrderAmounts(o).total, 0);
+            const tPrevRemaining = targetMonthData
+              ? targetMonthData.openingDue
+              : +(
+                  tPrevBilled -
+                  custPayments
+                    .filter((p) => p.date < tStart)
+                    .reduce((s, p) => s + p.amount, 0)
+                ).toFixed(2);
+            const tPrevPaid = +(tPrevBilled - tPrevRemaining).toFixed(2);
+
             const monthOrdersAll = custOrders.filter(
-              (o) => o.date >= monthStart && o.date <= monthEnd
+              (o) => o.date >= tStart && o.date <= tEnd
             );
             const res = await generateSalesBillPDF({
               profile,
               customer,
               product: prod,
               products,
-              startDate: monthStart,
-              endDate: monthEnd,
-              periodLabel: formatMonthLabel(billMonth),
+              startDate: tStart,
+              endDate: tEnd,
+              periodLabel: formatMonthLabel(targetMonthISO),
               orders: monthOrdersAll,
-              previousBilled: prevBilled,
-              previousPaid: prevPaid,
-              previousRemaining: prevRemaining,
+              previousBilled: tPrevBilled,
+              previousPaid: tPrevPaid,
+              previousRemaining: tPrevRemaining,
             });
             res.download();
-            setPdfNotice(`Merged Tax Bill downloaded: ${res.filename}`);
+            setPdfNotice(`Sales Bill ready (${formatMonthLabel(targetMonthISO)}): ${res.filename}`);
             setTimeout(() => setPdfNotice(null), 4000);
+          };
+
+          const handleSendWhatsAppBill = (targetMonthISO = billMonth) => {
+            const [ty, tm] = targetMonthISO.split('-').map(Number);
+            const tStart = `${targetMonthISO}-01`;
+            const tLastDay = new Date(ty, tm, 0).getDate();
+            const tEnd = `${targetMonthISO}-${pad2(tLastDay)}`;
+            const targetMonthData = monthlyLedger.months.find(
+              (m) => m.monthISO === targetMonthISO
+            );
+            const tMonthDelivered = deliveredOrders.filter(
+              (o) => o.date >= tStart && o.date <= tEnd
+            );
+            const tPrevDue = targetMonthData ? targetMonthData.openingDue : prevRemaining;
+            const tMonthBill = targetMonthData ? targetMonthData.billed : monthTotal;
+            const tPaid = targetMonthData ? targetMonthData.allocatedPaid : monthPaid;
+            const tTotalPayable = targetMonthData ? targetMonthData.closingDue : totalSumPayable;
+
+            const msg = [
+              `*${profile.farmName || 'Bijjam Farms'} — Monthly Sales Bill*`,
+              `Customer: *${customer.name}*${customer.place ? ` (${customer.place})` : ''}`,
+              `Period: *${formatMonthLabel(targetMonthISO)}*`,
+              `Deliveries: ${tMonthDelivered.length}`,
+              `Previous Due: ${formatINR(tPrevDue)}`,
+              `This Month Bill (incl. GST): ${formatINR(tMonthBill)}`,
+              `Paid: ${formatINR(tPaid)}`,
+              `*Total Payable: ${formatINR(tTotalPayable)}*`,
+              `Thank you!`,
+            ].join('\n');
+
+            const digits = (customer.phone || '').replace(/\D/g, '');
+            const waPhone =
+              digits.length === 10 ? `91${digits}` : digits.length > 10 ? digits : '';
+            const waUrl = waPhone
+              ? `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`
+              : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+            window.open(waUrl, '_blank', 'noopener,noreferrer');
           };
 
           return (
@@ -843,29 +911,52 @@ export const SellingCustomerDetailScreen: React.FC = () => {
                 ) : (
                   <div className="divide-y divide-slate-100">
                     {monthlyLedger.months.map((m) => (
-                      <button
+                      <div
                         key={m.monthISO}
-                        type="button"
                         onClick={() => setBillMonth(m.monthISO)}
                         className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${
                           m.monthISO === billMonth ? 'bg-emerald-50/60' : 'hover:bg-slate-50'
                         }`}
                       >
-                        <div className="flex items-center justify-between mb-1.5">
+                        <div className="flex items-center justify-between mb-1.5 gap-2">
                           <span className="text-[13.5px] font-bold text-slate-900">
                             {m.monthLabel}
                           </span>
-                          <span
-                            className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
-                              m.status === 'Paid'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : m.status === 'Partial'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-rose-100 text-rose-700'
-                            }`}
-                          >
-                            {m.status}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full ${
+                                m.status === 'Paid'
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : m.status === 'Partial'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-rose-100 text-rose-700'
+                              }`}
+                            >
+                              {m.status}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDownloadMergedBill(m.monthISO);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[#15803D] text-[10.5px] font-bold cursor-pointer"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>PDF</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSendWhatsAppBill(m.monthISO);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#15803D] text-white text-[10.5px] font-bold cursor-pointer"
+                            >
+                              <Send className="w-3 h-3" />
+                              <span>Send</span>
+                            </button>
+                          </div>
                         </div>
                         <div className="grid grid-cols-4 gap-1 text-[11px]">
                           <div>
@@ -891,7 +982,7 @@ export const SellingCustomerDetailScreen: React.FC = () => {
                             </p>
                           </div>
                         </div>
-                      </button>
+                      </div>
                     ))}
                   </div>
                 )}
@@ -903,14 +994,22 @@ export const SellingCustomerDetailScreen: React.FC = () => {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={handleDownloadMergedBill}
-                  className="py-3 rounded-2xl bg-[#15803D] hover:bg-[#166534] text-white text-[12.5px] font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                  onClick={() => void handleDownloadMergedBill(billMonth)}
+                  className="py-3 px-2 rounded-2xl bg-[#15803D] hover:bg-[#166534] text-white text-[12px] font-bold flex items-center justify-center gap-1 shadow-sm cursor-pointer"
                 >
-                  <Download className="w-4 h-4" />
-                  <span>Merged PDF</span>
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>PDF Bill</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSendWhatsAppBill(billMonth)}
+                  className="py-3 px-2 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-[12px] font-bold flex items-center justify-center gap-1 shadow-sm cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5 shrink-0" />
+                  <span>Send WA</span>
                 </button>
                 <button
                   type="button"
@@ -918,10 +1017,10 @@ export const SellingCustomerDetailScreen: React.FC = () => {
                     setPayAmount(customer.dueAmount > 0 ? String(customer.dueAmount) : '');
                     setShowPayModal(true);
                   }}
-                  className="py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-[12.5px] font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                  className="py-3 px-2 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-bold flex items-center justify-center gap-1 shadow-sm cursor-pointer"
                 >
-                  <IndianRupee className="w-4 h-4 text-emerald-300" />
-                  <span>+ Add Payment</span>
+                  <IndianRupee className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                  <span>+ Pay</span>
                 </button>
               </div>
 

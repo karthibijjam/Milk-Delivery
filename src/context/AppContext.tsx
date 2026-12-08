@@ -170,9 +170,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (!Array.isArray(parsed.purchasingCustomers)) {
             parsed.purchasingCustomers = [];
           }
-          if (typeof parsed.isAuthenticated !== 'boolean') {
-            parsed.isAuthenticated = false;
-          }
+          parsed.isAuthenticated = supabase ? false : Boolean(parsed.isAuthenticated);
           return parsed;
         }
       }
@@ -1431,19 +1429,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const authRole =
     (session?.user?.app_metadata?.app_role as AppUser['role'] | undefined) ||
-    (session?.user?.user_metadata?.role as AppUser['role'] | undefined);
+    (session?.user?.app_metadata?.role as AppUser['role'] | undefined);
 
-  const matchedDbUser =
-    (session?.user?.id ? state.users.find((u) => u.id === session.user.id) : undefined) ||
-    state.users.find((u) => u.id === state.currentUserId) ||
-    state.users[0];
+  const sessionEmail = session?.user?.email?.toLowerCase();
+  const matchedDbUser = session?.user
+    ? state.users.find((u) => u.id === session.user.id) ||
+      (sessionEmail ? state.users.find((u) => u.email?.toLowerCase() === sessionEmail) : undefined)
+    : state.users.find((u) => u.id === state.currentUserId) || state.users[0];
+
+  const fallbackRole: AppUser['role'] =
+    authRole || (state.users.length === 0 ? 'Owner' : 'Delivery Agent');
 
   const baseCurrentUser: AppUser = matchedDbUser || {
     id: session?.user?.id || 'owner',
-    name: state.profile.ownerName || 'Owner',
+    name: state.profile.ownerName || 'User',
     phone: state.profile.phone || '',
     email: session?.user?.email || '',
-    role: authRole || 'Owner',
+    role: fallbackRole,
     active: true,
   };
 

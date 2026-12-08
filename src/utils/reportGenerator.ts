@@ -6,6 +6,7 @@ import {
   Customer,
   DairyProfile,
   DeliveryOrder,
+  FarmerPaymentRecord,
   PaymentRecord,
   Product,
 } from '../types';
@@ -418,6 +419,262 @@ export function exportProductsExcel(products: Product[]) {
   exportWorkbook(wb, `Bijjam_Farms_Products_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
+export interface PaymentLedgerPartyRow {
+  id: string;
+  name: string;
+  code?: string;
+  phone: string;
+  monthAmount: number;
+  monthSettled: number;
+  monthPending: number;
+  overallDue: number;
+  status: 'Paid' | 'Partial' | 'Pending';
+}
+
+async function generatePartyPaymentsReportPDF(params: {
+  profile: DairyProfile;
+  title: string;
+  partyLabel: string;
+  amountLabel: string;
+  settledLabel: string;
+  periodLabel: string;
+  partyRows: PaymentLedgerPartyRow[];
+  paymentRecords: { date: string; partyName: string; mode: string; note?: string; amount: number }[];
+  filename: string;
+}): Promise<GeneratedPdfResult> {
+  const {
+    profile,
+    title,
+    partyLabel,
+    amountLabel,
+    settledLabel,
+    periodLabel,
+    partyRows,
+    paymentRecords,
+    filename,
+  } = params;
+  const doc = new jsPDF();
+
+  const totalMonthAmount = partyRows.reduce((s, r) => s + r.monthAmount, 0);
+  const totalMonthSettled = partyRows.reduce((s, r) => s + r.monthSettled, 0);
+  const totalMonthPending = partyRows.reduce((s, r) => s + r.monthPending, 0);
+  const totalOverallDue = partyRows.reduce((s, r) => s + r.overallDue, 0);
+  const pendingBillsCount = partyRows.filter((r) => r.monthPending > 0.01 || r.overallDue > 0.01).length;
+
+  let y = await addFarmHeader(
+    doc,
+    profile,
+    title,
+    `Period: ${periodLabel}  |  Pending Accounts: ${pendingBillsCount}  |  Month Pending: ${rs(totalMonthPending)}`
+  );
+
+  // Summary Box
+  doc.setDrawColor(226, 232, 240);
+  doc.setFillColor(248, 250, 252);
+  doc.roundedRect(14, y, 182, 24, 2, 2, 'FD');
+
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(15, 23, 42);
+  doc.text(`Month ${amountLabel}: ${rs(totalMonthAmount)}`, 18, y + 8);
+  doc.setTextColor(22, 101, 52);
+  doc.text(`Month ${settledLabel}: ${rs(totalMonthSettled)}`, 82, y + 8);
+  doc.setTextColor(185, 28, 28);
+  doc.text(`Month Pending: ${rs(totalMonthPending)}`, 144, y + 8);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Pending Bills/Accounts: ${pendingBillsCount} of ${partyRows.length}`, 18, y + 17);
+  doc.text(`Total Overall Pending Due: ${rs(totalOverallDue)}`, 110, y + 17);
+
+  y += 30;
+
+  // Table 1: Party-wise Pending & Monthly Status
+  doc.setFontSize(10);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(15, 23, 42);
+  doc.text(`${partyLabel}-wise Pending & Monthly Status`, 14, y);
+  y += 4;
+
+  const sortedPartyRows = [...partyRows].sort((a, b) => b.monthPending - a.monthPending || b.overallDue - a.overallDue);
+  autoTable(doc, {
+    startY: y,
+    head: [['#', partyLabel, 'Phone', amountLabel, settledLabel, 'Month Due', 'Total Due', 'Status']],
+    body:
+      sortedPartyRows.length > 0
+        ? sortedPartyRows.map((r, idx) => [
+            idx + 1,
+            r.code ? `${r.name} (${r.code})` : r.name,
+            r.phone || '-',
+            rs(r.monthAmount),
+            rs(r.monthSettled),
+            rs(r.monthPending),
+            rs(r.overallDue),
+            r.status,
+          ])
+        : [['-', `No ${partyLabel.toLowerCase()} bills or dues in selected period`, '-', '-', '-', '-', '-', '-']],
+    styles: { fontSize: 8, cellPadding: 2.2 },
+    headStyles: { fillColor: [22, 101, 52], textColor: 255 },
+  });
+
+  const afterTable1Y = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 30;
+  let t2Y = afterTable1Y + 10;
+  if (t2Y > 255) {
+    doc.addPage();
+    t2Y = 20;
+  }
+
+  doc.setFontSize(10);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(15, 23, 42);
+  doc.text(`Payments ${settledLabel} Log (${periodLabel})`, 14, t2Y);
+  t2Y += 4;
+
+  autoTable(doc, {
+    startY: t2Y,
+    head: [['#', 'Date', partyLabel, 'Mode', 'Note', 'Amount']],
+    body:
+      paymentRecords.length > 0
+        ? paymentRecords.map((p, idx) => [
+            idx + 1,
+            p.date,
+            p.partyName,
+            p.mode,
+            p.note || '-',
+            rs(p.amount),
+          ])
+        : [['-', '-', `No payments ${settledLabel.toLowerCase()} in selected period`, '-', '-', rs(0)]],
+    styles: { fontSize: 8, cellPadding: 2.2 },
+    headStyles: { fillColor: [30, 41, 59], textColor: 255 },
+  });
+
+  return finalizePdf(doc, filename);
+}
+
+export async function generateSalesPaymentsPDF(params: {
+  profile: DairyProfile;
+  periodLabel: string;
+  customerRows: PaymentLedgerPartyRow[];
+  payments: PaymentRecord[];
+}): Promise<GeneratedPdfResult> {
+  return generatePartyPaymentsReportPDF({
+    profile: params.profile,
+    title: 'SALES PAYMENTS & COLLECTIONS REPORT',
+    partyLabel: 'Customer',
+    amountLabel: 'Sales',
+    settledLabel: 'Received',
+    periodLabel: params.periodLabel,
+    partyRows: params.customerRows,
+    paymentRecords: params.payments.map((p) => ({
+      date: p.date,
+      partyName: p.customerName,
+      mode: p.mode,
+      note: p.note,
+      amount: p.amount,
+    })),
+    filename: `Bijjam_Farms_Sales_Payments_${params.periodLabel.replace(/[^a-z0-9]/gi, '_')}.pdf`,
+  });
+}
+
+export async function generatePurchasePaymentsPDF(params: {
+  profile: DairyProfile;
+  periodLabel: string;
+  farmerRows: PaymentLedgerPartyRow[];
+  payments: { date: string; farmerName: string; mode: string; note?: string; amount: number }[];
+}): Promise<GeneratedPdfResult> {
+  return generatePartyPaymentsReportPDF({
+    profile: params.profile,
+    title: 'PURCHASE PAYMENTS & PAYABLES REPORT',
+    partyLabel: 'Supplier',
+    amountLabel: 'Purchase',
+    settledLabel: 'Paid',
+    periodLabel: params.periodLabel,
+    partyRows: params.farmerRows,
+    paymentRecords: params.payments.map((p) => ({
+      date: p.date,
+      partyName: p.farmerName,
+      mode: p.mode,
+      note: p.note,
+      amount: p.amount,
+    })),
+    filename: `Bijjam_Farms_Purchase_Payments_${params.periodLabel.replace(/[^a-z0-9]/gi, '_')}.pdf`,
+  });
+}
+
+export function exportSalesPaymentsExcel(params: {
+  periodLabel: string;
+  customerRows: PaymentLedgerPartyRow[];
+  payments: PaymentRecord[];
+}) {
+  const summaryData = params.customerRows.map((r, idx) => ({
+    'S.No': idx + 1,
+    Customer: r.name,
+    Phone: r.phone,
+    'Month Sales (INR)': r.monthAmount,
+    'Received in Month (INR)': r.monthSettled,
+    'Month Pending (INR)': r.monthPending,
+    'Overall Pending Due (INR)': r.overallDue,
+    Status: r.status,
+  }));
+  const logData = params.payments.map((p, idx) => ({
+    'S.No': idx + 1,
+    Date: p.date,
+    Customer: p.customerName,
+    Mode: p.mode,
+    Note: p.note || '',
+    'Amount (INR)': p.amount,
+  }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.json_to_sheet(summaryData.length ? summaryData : [{ Message: 'No customer bills in selected period' }]),
+    'Pending & Summary'
+  );
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.json_to_sheet(logData.length ? logData : [{ Message: 'No payments received in selected period' }]),
+    'Payments Received'
+  );
+  exportWorkbook(wb, `Bijjam_Farms_Sales_Payments_${params.periodLabel.replace(/[^a-z0-9]/gi, '_')}.xlsx`);
+}
+
+export function exportPurchasePaymentsExcel(params: {
+  periodLabel: string;
+  farmerRows: PaymentLedgerPartyRow[];
+  payments: (FarmerPaymentRecord | { date: string; farmerName: string; mode: string; note?: string; amount: number })[];
+}) {
+  const summaryData = params.farmerRows.map((r, idx) => ({
+    'S.No': idx + 1,
+    Supplier: r.code ? `${r.name} (${r.code})` : r.name,
+    Phone: r.phone,
+    'Month Purchases (INR)': r.monthAmount,
+    'Paid in Month (INR)': r.monthSettled,
+    'Month Pending (INR)': r.monthPending,
+    'Overall Pending Due (INR)': r.overallDue,
+    Status: r.status,
+  }));
+  const logData = params.payments.map((p, idx) => ({
+    'S.No': idx + 1,
+    Date: p.date,
+    Supplier: p.farmerName,
+    Mode: p.mode,
+    Note: p.note || '',
+    'Amount (INR)': p.amount,
+  }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.json_to_sheet(summaryData.length ? summaryData : [{ Message: 'No purchase bills in selected period' }]),
+    'Pending & Payables'
+  );
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.json_to_sheet(logData.length ? logData : [{ Message: 'No purchase payments in selected period' }]),
+    'Payments Paid'
+  );
+  exportWorkbook(wb, `Bijjam_Farms_Purchase_Payments_${params.periodLabel.replace(/[^a-z0-9]/gi, '_')}.xlsx`);
+}
+
 export async function generatePaymentsPDF(
   profile: DairyProfile,
   payments: PaymentRecord[],
@@ -602,4 +859,127 @@ export async function generatePurchaseBillPDF(params: {
 
   const safeVendor = vendorName.replace(/[^a-z0-9]/gi, '_');
   return finalizePdf(doc, `Purchase_Bill_${safeVendor}_${billDate}.pdf`);
+}
+
+export interface PnLMonthRow {
+  monthISO: string;
+  monthLabel: string;
+  salesBilled: number;
+  salesReceived: number;
+  salesPending: number;
+  purchaseTotal: number;
+  purchasePaid: number;
+  purchasePending: number;
+  netProfit: number;
+  netCashflow: number;
+}
+
+export async function generatePnLReportPDF(params: {
+  profile: DairyProfile;
+  rows: PnLMonthRow[];
+  periodLabel: string;
+}): Promise<GeneratedPdfResult> {
+  const { profile, rows, periodLabel } = params;
+  const doc = new jsPDF();
+  let y = await addFarmHeader(
+    doc,
+    profile,
+    'PROFIT & LOSS (P&L) REPORT',
+    `Period: ${periodLabel}  |  Generated: ${new Date().toISOString().slice(0, 10)}`
+  );
+
+  const totals = rows.reduce(
+    (acc, r) => ({
+      salesBilled: acc.salesBilled + r.salesBilled,
+      salesReceived: acc.salesReceived + r.salesReceived,
+      salesPending: acc.salesPending + r.salesPending,
+      purchaseTotal: acc.purchaseTotal + r.purchaseTotal,
+      purchasePaid: acc.purchasePaid + r.purchasePaid,
+      purchasePending: acc.purchasePending + r.purchasePending,
+      netProfit: acc.netProfit + r.netProfit,
+      netCashflow: acc.netCashflow + r.netCashflow,
+    }),
+    {
+      salesBilled: 0,
+      salesReceived: 0,
+      salesPending: 0,
+      purchaseTotal: 0,
+      purchasePaid: 0,
+      purchasePending: 0,
+      netProfit: 0,
+      netCashflow: 0,
+    }
+  );
+
+  // Summary Box
+  doc.setDrawColor(226, 232, 240);
+  doc.setFillColor(248, 250, 252);
+  doc.roundedRect(14, y, 182, 30, 2, 2, 'FD');
+
+  doc.setFontSize(9);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(22, 101, 52);
+  doc.text('SALES CASH FLOW', 18, y + 7);
+  doc.setTextColor(180, 83, 9);
+  doc.text('PURCHASE CASH FLOW', 78, y + 7);
+  doc.setTextColor(15, 23, 42);
+  doc.text('NET P&L & CASH FLOW', 140, y + 7);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(51, 65, 85);
+  doc.text(`Sales Done: ${rs(totals.salesBilled)}`, 18, y + 14);
+  doc.text(`Amt Received: ${rs(totals.salesReceived)}`, 18, y + 20);
+  doc.text(`Pending to Get: ${rs(totals.salesPending)}`, 18, y + 26);
+
+  doc.text(`Purchases Done: ${rs(totals.purchaseTotal)}`, 78, y + 14);
+  doc.text(`Amt Paid: ${rs(totals.purchasePaid)}`, 78, y + 20);
+  doc.text(`Pending to Pay: ${rs(totals.purchasePending)}`, 78, y + 26);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(totals.netProfit >= 0 ? 22 : 185, totals.netProfit >= 0 ? 101 : 28, totals.netProfit >= 0 ? 52 : 28);
+  doc.text(`Net P&L: ${rs(totals.netProfit)}`, 140, y + 15);
+  doc.setTextColor(totals.netCashflow >= 0 ? 3 : 185, totals.netCashflow >= 0 ? 105 : 28, totals.netCashflow >= 0 ? 161 : 28);
+  doc.text(`Cash Flow: ${rs(totals.netCashflow)}`, 140, y + 22);
+
+  y += 36;
+
+  autoTable(doc, {
+    startY: y,
+    head: [['Month', 'Sales Done', 'Amt Recd', 'Pending In', 'Pur. Done', 'Amt Paid', 'Pending Out', 'Net P&L', 'Cash Flow']],
+    body: [
+      ...rows.map((r) => [
+        r.monthLabel,
+        rs(r.salesBilled),
+        rs(r.salesReceived),
+        rs(r.salesPending),
+        rs(r.purchaseTotal),
+        rs(r.purchasePaid),
+        rs(r.purchasePending),
+        rs(r.netProfit),
+        rs(r.netCashflow),
+      ]),
+      [
+        'TOTAL',
+        rs(totals.salesBilled),
+        rs(totals.salesReceived),
+        rs(totals.salesPending),
+        rs(totals.purchaseTotal),
+        rs(totals.purchasePaid),
+        rs(totals.purchasePending),
+        rs(totals.netProfit),
+        rs(totals.netCashflow),
+      ],
+    ],
+    styles: { fontSize: 7.5, cellPadding: 2.2 },
+    headStyles: { fillColor: [22, 101, 52], textColor: 255 },
+    didParseCell: (data) => {
+      if (data.section === 'body' && data.row.index === rows.length) {
+        data.cell.styles.fontStyle = 'bold';
+        data.cell.styles.fillColor = [241, 245, 249];
+      }
+    },
+  });
+
+  return finalizePdf(doc, `Bijjam_Farms_PnL_Report_${new Date().toISOString().slice(0, 10)}.pdf`);
 }
