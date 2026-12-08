@@ -17,7 +17,9 @@ import {
   Users,
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { Capacitor } from '@capacitor/core';
 import { useApp } from '../context/AppContext';
+import { PdfCanvasPreview } from '../components/PdfCanvasPreview';
 import { DeliveryStatus, ScheduleType } from '../types';
 import { formatINR, formatMonthLabel, getCurrentMonthISO, getDateISO, pad2 } from '../utils/format';
 import { computeMonthlyLedger } from '../utils/ledger';
@@ -1491,33 +1493,29 @@ export const ReportsScreen: React.FC = () => {
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <a
-                  href={pdfPreview.blobUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
-                  title="Open PDF in new tab"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                </a>
+                {!Capacitor.isNativePlatform() && (
+                  <a
+                    href={pdfPreview.blobUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
+                    title="Open PDF in new tab"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                )}
                 <button
                   type="button"
                   onClick={pdfPreview.download}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-emerald-700 text-white text-[13px] font-semibold cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
-                  <span>Download</span>
+                  <span>{Capacitor.isNativePlatform() ? 'Share / Save' : 'Download'}</span>
                 </button>
               </div>
             </div>
 
-            <div className="w-full h-[420px] rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
-              <iframe
-                src={pdfPreview.blobUrl}
-                title="PDF Preview"
-                className="w-full h-full"
-              />
-            </div>
+            <PdfCanvasPreview blobUrl={pdfPreview.blobUrl} />
           </div>
         </div>
       )}
