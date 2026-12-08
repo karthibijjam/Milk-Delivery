@@ -2,11 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Droplets,
+  IndianRupee,
   Moon,
   Plus,
   Search,
   Sun,
   Trash2,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -42,6 +44,8 @@ export const PurchaseScreen: React.FC = () => {
     addPurchase,
     updatePurchase,
     deletePurchase,
+    recordFarmerPayment,
+    addPurchasingCustomer,
   } = useApp();
   const navigate = useNavigate();
 
@@ -62,6 +66,90 @@ export const PurchaseScreen: React.FC = () => {
   const [fatPercent, setFatPercent] = useState('');
   const [rate, setRate] = useState('65');
   const [paymentStatus, setPaymentStatus] = useState<'Pending' | 'Paid'>('Pending');
+
+  // Quick Add Payment Modal State
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [payFarmerId, setPayFarmerId] = useState('');
+  const [payFarmerQuery, setPayFarmerQuery] = useState('');
+  const [payAmount, setPayAmount] = useState('');
+  const [payMode, setPayMode] = useState<'Cash' | 'UPI' | 'Bank'>('Cash');
+  const [payDate, setPayDate] = useState(getDateISO(0));
+  const [payNote, setPayNote] = useState('');
+
+  const selectedPayFarmer = useMemo(
+    () => purchasingCustomers.find((f) => f.id === payFarmerId) || null,
+    [purchasingCustomers, payFarmerId]
+  );
+
+  const matchedPayFarmers = useMemo(() => {
+    const q = payFarmerQuery.trim().toLowerCase();
+    if (!q) return [];
+    return purchasingCustomers.filter(
+      (f) =>
+        f.name.toLowerCase().includes(q) ||
+        (f.farmerCode || '').toLowerCase().includes(q) ||
+        (f.phone || '').toLowerCase().includes(q) ||
+        (f.place || '').toLowerCase().includes(q)
+    );
+  }, [purchasingCustomers, payFarmerQuery]);
+
+  // Quick Add New Purchasing Customer Modal State
+  const [showCustomerModal, setShowCustomerModal] = useState(false);
+  const [newCustCode, setNewCustCode] = useState('');
+  const [newCustName, setNewCustName] = useState('');
+  const [newCustPhone, setNewCustPhone] = useState('');
+  const [newCustPlace, setNewCustPlace] = useState('');
+  const [newCustMilkType, setNewCustMilkType] =
+    useState<PurchasingCustomer['milkType']>('Buffalo Milk');
+  const [newCustRate, setNewCustRate] = useState('65');
+  const [newCustSchedule, setNewCustSchedule] = useState<ScheduleType>('Morning');
+
+  const openQuickPaymentModal = () => {
+    setPayFarmerId('');
+    setPayFarmerQuery('');
+    setPayAmount('');
+    setPayMode('Cash');
+    setPayDate(selectedDateISO);
+    setPayNote('');
+    setShowPaymentModal(true);
+  };
+
+  const handleSaveQuickPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number(payAmount) || 0;
+    if (!payFarmerId || amt <= 0) return;
+    recordFarmerPayment(payFarmerId, amt, payMode, payNote.trim() || undefined, payDate);
+    setShowPaymentModal(false);
+  };
+
+  const openQuickCustomerModal = () => {
+    setNewCustCode('');
+    setNewCustName('');
+    setNewCustPhone('');
+    setNewCustPlace('');
+    setNewCustMilkType('Buffalo Milk');
+    setNewCustRate('65');
+    setNewCustSchedule('Morning');
+    setShowCustomerModal(true);
+  };
+
+  const handleSaveQuickCustomer = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCustName.trim()) return;
+    addPurchasingCustomer({
+      farmerCode: newCustCode.trim() || undefined,
+      name: newCustName.trim(),
+      phone: newCustPhone.trim(),
+      place: newCustPlace.trim() || undefined,
+      address: newCustPlace.trim(),
+      milkType: newCustMilkType,
+      defaultRate: Number(newCustRate) || 65,
+      schedule: newCustSchedule,
+      active: true,
+    });
+    setQuery('');
+    setShowCustomerModal(false);
+  };
 
   const selectedDateISO = getDateISO(dateOffset);
 
@@ -349,6 +437,26 @@ export const PurchaseScreen: React.FC = () => {
               </p>
             </div>
           </div>
+        </div>
+
+        {/* Quick Actions Above Customers: Add Payment & Add New Customer */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={openQuickPaymentModal}
+            className="py-3 px-3 rounded-2xl bg-white border border-emerald-200 hover:bg-emerald-50 text-[#15803D] text-[13.5px] font-bold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+          >
+            <IndianRupee className="w-4 h-4" />
+            <span>Add Payment</span>
+          </button>
+          <button
+            type="button"
+            onClick={openQuickCustomerModal}
+            className="py-3 px-3 rounded-2xl bg-[#16A34A] hover:bg-emerald-700 text-white text-[13.5px] font-bold flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Add New Customer</span>
+          </button>
         </div>
 
         {/* Excel-Style Procurement Table */}
@@ -745,6 +853,326 @@ export const PurchaseScreen: React.FC = () => {
                   Save Milk Purchase
                 </button>
               </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Add Payment Popup */}
+      {showPaymentModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowPaymentModal(false)}
+        >
+          <form
+            onSubmit={handleSaveQuickPayment}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h3 className="text-[16px] font-bold text-slate-900">Record Farmer Payment</h3>
+              <button
+                type="button"
+                onClick={() => setShowPaymentModal(false)}
+                className="p-1.5 rounded-full hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5 text-slate-500" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3.5 max-h-[80vh] overflow-y-auto">
+              {purchasingCustomers.length === 0 ? (
+                <p className="text-[13px] text-slate-500 text-center py-4">
+                  Please add a purchasing customer first before recording a payment.
+                </p>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                      Search Purchasing Customer *
+                    </label>
+                    {selectedPayFarmer ? (
+                      <div className="flex items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
+                        <div className="min-w-0">
+                          <p className="text-[13.5px] font-bold text-slate-900 truncate">
+                            {selectedPayFarmer.farmerCode ? `#${selectedPayFarmer.farmerCode} ` : ''}
+                            {selectedPayFarmer.name}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {[selectedPayFarmer.place, selectedPayFarmer.phone].filter(Boolean).join(' • ') ||
+                              selectedPayFarmer.milkType}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPayFarmerId('');
+                            setPayFarmerQuery('');
+                          }}
+                          className="text-[11.5px] font-bold text-[#15803D] hover:underline shrink-0 cursor-pointer"
+                        >
+                          Change
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <div className="relative">
+                          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={payFarmerQuery}
+                            onChange={(e) => setPayFarmerQuery(e.target.value)}
+                            placeholder="Type name, ID, phone, or place..."
+                            autoFocus
+                            className="w-full border border-slate-200 rounded-xl pl-9 pr-3.5 py-2.5 text-[14px] focus:outline-none focus:border-[#15803D]"
+                          />
+                        </div>
+                        {payFarmerQuery.trim() && (
+                          <div className="max-h-44 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100 bg-white">
+                            {matchedPayFarmers.length === 0 ? (
+                              <p className="px-3.5 py-3 text-[12.5px] text-slate-400 text-center">
+                                No matching customers found.
+                              </p>
+                            ) : (
+                              matchedPayFarmers.map((f) => (
+                                <button
+                                  key={f.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setPayFarmerId(f.id);
+                                    setPayFarmerQuery(f.name);
+                                  }}
+                                  className="w-full text-left px-3.5 py-2.5 hover:bg-emerald-50 flex items-center justify-between gap-2 cursor-pointer"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-[13.5px] font-semibold text-slate-900 truncate">
+                                      {f.farmerCode ? `#${f.farmerCode} ` : ''}
+                                      {f.name}
+                                    </p>
+                                    {(f.place || f.phone) && (
+                                      <p className="text-[11px] text-slate-500 truncate">
+                                        {[f.place, f.phone].filter(Boolean).join(' • ')}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <span className="text-[11px] font-bold text-[#15803D] shrink-0">
+                                    Select
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                        Amount (₹) *
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        step="0.01"
+                        value={payAmount}
+                        onChange={(e) => setPayAmount(e.target.value)}
+                        placeholder="0"
+                        required
+                        className="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-[14px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                        Date
+                      </label>
+                      <input
+                        type="date"
+                        value={payDate}
+                        onChange={(e) => setPayDate(e.target.value)}
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px]"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-semibold text-slate-500 mb-1.5">
+                      Payment Mode
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(['Cash', 'UPI', 'Bank'] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setPayMode(m)}
+                          className={`py-2 rounded-xl text-[13px] font-semibold border cursor-pointer ${
+                            payMode === m
+                              ? 'bg-emerald-50 border-[#15803D] text-[#15803D]'
+                              : 'border-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                      Note (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={payNote}
+                      onChange={(e) => setPayNote(e.target.value)}
+                      placeholder="e.g., Weekly settlement"
+                      className="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-[13.5px]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!payFarmerId || (Number(payAmount) || 0) <= 0}
+                    className="w-full py-3 rounded-full bg-[#16A34A] hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-[14.5px] font-semibold cursor-pointer"
+                  >
+                    Save Payment
+                  </button>
+                </>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Add New Purchasing Customer Popup */}
+      {showCustomerModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowCustomerModal(false)}
+        >
+          <form
+            onSubmit={handleSaveQuickCustomer}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h3 className="text-[16px] font-bold text-slate-900">Add Purchasing Customer</h3>
+              <button
+                type="button"
+                onClick={() => setShowCustomerModal(false)}
+                className="p-1.5 rounded-full hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5 text-slate-500" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 max-h-[80vh] overflow-y-auto">
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Farmer ID
+                  </label>
+                  <input
+                    type="text"
+                    value={newCustCode}
+                    onChange={(e) => setNewCustCode(e.target.value)}
+                    placeholder="e.g. 101"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[14px]"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Customer / Farmer Name *
+                  </label>
+                  <input
+                    type="text"
+                    value={newCustName}
+                    onChange={(e) => setNewCustName(e.target.value)}
+                    placeholder="Full name"
+                    required
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[14px]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Phone
+                  </label>
+                  <input
+                    type="tel"
+                    value={newCustPhone}
+                    onChange={(e) => setNewCustPhone(e.target.value)}
+                    placeholder="Mobile number"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[14px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Place / Village
+                  </label>
+                  <input
+                    type="text"
+                    value={newCustPlace}
+                    onChange={(e) => setNewCustPlace(e.target.value)}
+                    placeholder="Village / Area"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[14px]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Milk Type
+                  </label>
+                  <select
+                    value={newCustMilkType}
+                    onChange={(e) =>
+                      setNewCustMilkType(e.target.value as PurchasingCustomer['milkType'])
+                    }
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px] bg-white"
+                  >
+                    <option value="Buffalo Milk">Buffalo Milk</option>
+                    <option value="Cow Milk">Cow Milk</option>
+                    <option value="Mixed Milk">Mixed Milk</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[12px] font-semibold text-slate-500 mb-1">
+                    Default Rate (₹/L)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    step="0.5"
+                    value={newCustRate}
+                    onChange={(e) => setNewCustRate(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[14px]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[12px] font-semibold text-slate-500 mb-1.5">
+                  Default Schedule
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['Morning', 'Evening'] as const).map((sch) => (
+                    <button
+                      key={sch}
+                      type="button"
+                      onClick={() => setNewCustSchedule(sch)}
+                      className={`py-2 rounded-xl text-[13px] font-semibold border cursor-pointer ${
+                        newCustSchedule === sch
+                          ? 'bg-emerald-50 border-[#15803D] text-[#15803D]'
+                          : 'border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {sch}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="submit"
+                className="w-full py-3 rounded-full bg-[#16A34A] hover:bg-emerald-700 text-white text-[14.5px] font-semibold cursor-pointer"
+              >
+                Add Customer
+              </button>
             </div>
           </form>
         </div>

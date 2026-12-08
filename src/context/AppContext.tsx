@@ -380,10 +380,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const existingLocal = prev.purchasingCustomers.find((f) => f.id === pc.id);
             return {
               id: pc.id,
-              farmerCode: existingLocal?.farmerCode,
+              farmerCode: pc.farmer_code ?? existingLocal?.farmerCode,
               name: pc.name,
               phone: pc.phone || '',
-              place: existingLocal?.place,
+              place: pc.place ?? existingLocal?.place,
               address: pc.address || '',
               milkType: pc.milk_type,
               defaultRate: Number(pc.default_rate ?? 0),
@@ -393,6 +393,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }) || prev.purchasingCustomers,
       }));
       setDbConnected(true);
+
+      // One-time automatic backfill: if this device has farmerCode/place in localStorage
+      // that wasn't saved to Supabase previously, sync it up now so all devices see it.
+      if (supabase && pCustRes.data?.length) {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          const localList: PurchasingCustomer[] = raw
+            ? JSON.parse(raw)?.purchasingCustomers || []
+            : [];
+          if (localList.length > 0) {
+            const client = supabase;
+            pCustRes.data.forEach((pc) => {
+              const local = localList.find((f) => f.id === pc.id);
+              if (!local) return;
+              const needsCode = !pc.farmer_code && Boolean(local.farmerCode);
+              const needsPlace = !pc.place && Boolean(local.place);
+              if (needsCode || needsPlace) {
+                client
+                  .from('purchasing_customers')
+                  .update({
+                    farmer_code: pc.farmer_code ?? local.farmerCode ?? null,
+                    place: pc.place ?? local.place ?? null,
+                  })
+                  .eq('id', pc.id)
+                  .then(({ error }) => {
+                    if (error) setDbError(error.message);
+                  });
+              }
+            });
+          }
+        } catch {
+          // ignore localStorage read errors
+        }
+      }
     }
 
     loadFromSupabase();
@@ -1119,8 +1153,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ?.from('purchasing_customers')
       .insert({
         id: newPc.id,
+        farmer_code: newPc.farmerCode ?? null,
         name: newPc.name,
         phone: newPc.phone,
+        place: newPc.place ?? null,
         address: newPc.address,
         milk_type: newPc.milkType,
         default_rate: newPc.defaultRate,
@@ -1140,8 +1176,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     supabase
       ?.from('purchasing_customers')
       .update({
+        farmer_code: pc.farmerCode ?? null,
         name: pc.name,
         phone: pc.phone,
+        place: pc.place ?? null,
         address: pc.address,
         milk_type: pc.milkType,
         default_rate: pc.defaultRate,
