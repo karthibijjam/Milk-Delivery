@@ -9,6 +9,7 @@ import {
   SubscriptionFrequency,
 } from '../types';
 import { formatINR, getDateISO } from '../utils/format';
+import { DatePickerInput } from './DateStepper';
 import {
   getCustomerSubscriptions,
   SUBSCRIPTION_FREQUENCY_OPTIONS,
@@ -285,13 +286,7 @@ export const SubscriptionModal: React.FC<SubscriptionModalProps> = ({
             <label className="block text-[12px] font-semibold text-slate-500 mb-1">
               Effective From Date (Applies from this date) *
             </label>
-            <input
-              type="date"
-              required
-              value={effectiveDate}
-              onChange={(e) => setEffectiveDate(e.target.value)}
-              className="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-[13.5px]"
-            />
+            <DatePickerInput value={effectiveDate} onChange={setEffectiveDate} />
           </div>
 
           {/* Subscription Frequency */}

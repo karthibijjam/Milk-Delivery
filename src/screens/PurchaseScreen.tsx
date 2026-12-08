@@ -19,7 +19,7 @@ import {
   ScheduleType,
 } from '../types';
 import { formatINR, getDateISO } from '../utils/format';
-import { DateStepper } from '../components/DateStepper';
+import { DatePickerInput, DateStepper } from '../components/DateStepper';
 
 function toBaseQuantity(qty: number, unit: MeasurementUnit): number {
   if (unit === 'ml' || unit === 'gm') {
@@ -985,12 +985,7 @@ export const PurchaseScreen: React.FC = () => {
                       <label className="block text-[12px] font-semibold text-slate-500 mb-1">
                         Date
                       </label>
-                      <input
-                        type="date"
-                        value={payDate}
-                        onChange={(e) => setPayDate(e.target.value)}
-                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px]"
-                      />
+                      <DatePickerInput value={payDate} onChange={setPayDate} />
                     </div>
                   </div>
                   <div>

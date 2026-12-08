@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { IndianRupee, X } from 'lucide-react';
 import { Customer, PurchasingCustomer } from '../types';
 import { formatINR, getDateISO } from '../utils/format';
+import { DatePickerInput } from './DateStepper';
 
 interface PaymentEntryModalProps {
   isOpen: boolean;
@@ -223,12 +224,7 @@ export const PaymentEntryModal: React.FC<PaymentEntryModalProps> = ({
             <label className="block text-[12px] font-semibold text-slate-500 mb-1">
               Payment Date
             </label>
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[13.5px]"
-            />
+            <DatePickerInput value={date} onChange={setDate} className="py-2.5" />
           </div>
         </div>
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { DatePickerInput } from '../components/DateStepper';
 import {
   ArrowLeft,
   ArrowUpDown,
@@ -1434,11 +1435,10 @@ export const AdminScreen: React.FC = () => {
                 <label className="block text-[12px] font-semibold text-slate-500 mb-1">
                   Date
                 </label>
-                <input
-                  type="date"
+                <DatePickerInput
                   value={spotDate}
-                  onChange={(e) => setSpotDate(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-2 py-2 text-[12.5px]"
+                  onChange={setSpotDate}
+                  className="px-2.5 py-2 text-[12.5px]"
                 />
               </div>
             </div>

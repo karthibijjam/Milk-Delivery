@@ -21,6 +21,7 @@ import { useApp } from '../context/AppContext';
 import { DeliveryStatus, ScheduleType } from '../types';
 import { formatINR, formatMonthLabel, getCurrentMonthISO, getDateISO, pad2 } from '../utils/format';
 import { computeMonthlyLedger } from '../utils/ledger';
+import { DatePickerInput } from '../components/DateStepper';
 import {
   exportCustomersExcel,
   exportDeliveriesExcel,
@@ -707,23 +708,13 @@ export const ReportsScreen: React.FC = () => {
                   <label className="block text-[12px] font-semibold text-slate-500 mb-1">
                     From Date
                   </label>
-                  <input
-                    type="date"
-                    value={salesStart}
-                    onChange={(e) => setSalesStart(e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px]"
-                  />
+                  <DatePickerInput value={salesStart} onChange={setSalesStart} />
                 </div>
                 <div>
                   <label className="block text-[12px] font-semibold text-slate-500 mb-1">
                     To Date
                   </label>
-                  <input
-                    type="date"
-                    value={salesEnd}
-                    onChange={(e) => setSalesEnd(e.target.value)}
-                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px]"
-                  />
+                  <DatePickerInput value={salesEnd} onChange={setSalesEnd} />
                 </div>
               </div>
             )}
@@ -1064,23 +1055,13 @@ export const ReportsScreen: React.FC = () => {
                 <label className="block text-[12px] font-semibold text-slate-500 mb-1">
                   From Date
                 </label>
-                <input
-                  type="date"
-                  value={delStart}
-                  onChange={(e) => setDelStart(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px]"
-                />
+                <DatePickerInput value={delStart} onChange={setDelStart} />
               </div>
               <div>
                 <label className="block text-[12px] font-semibold text-slate-500 mb-1">
                   To Date
                 </label>
-                <input
-                  type="date"
-                  value={delEnd}
-                  onChange={(e) => setDelEnd(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px]"
-                />
+                <DatePickerInput value={delEnd} onChange={setDelEnd} />
               </div>
             </div>
 
@@ -1209,12 +1190,7 @@ export const ReportsScreen: React.FC = () => {
                 <label className="block text-[12px] font-semibold text-slate-500 mb-1">
                   Bill Date
                 </label>
-                <input
-                  type="date"
-                  value={billDate}
-                  onChange={(e) => setBillDate(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-[13.5px]"
-                />
+                <DatePickerInput value={billDate} onChange={setBillDate} />
               </div>
             </div>
 

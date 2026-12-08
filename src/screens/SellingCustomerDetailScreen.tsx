@@ -17,6 +17,7 @@ import {
   Send,
   ShoppingBag,
   Sun,
+  Trash2,
   Truck,
   Wallet,
   X,
@@ -48,6 +49,7 @@ export const SellingCustomerDetailScreen: React.FC = () => {
     payments,
     places,
     updateCustomer,
+    deleteCustomer,
     saveCustomerSubscriptions,
     addPlace,
     recordPayment,
@@ -83,6 +85,7 @@ export const SellingCustomerDetailScreen: React.FC = () => {
   const [editNewPlaceInput, setEditNewPlaceInput] = useState('');
   const [editAddress, setEditAddress] = useState(customer?.address || '');
   const [savedNotice, setSavedNotice] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   useEffect(() => {
     if (!customer) return;
@@ -1272,9 +1275,57 @@ export const SellingCustomerDetailScreen: React.FC = () => {
             >
               Save Profile
             </button>
+            <button
+              type="button"
+              onClick={() => setShowDeleteConfirm(true)}
+              className="w-full py-2.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[13.5px] font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Delete Customer</span>
+            </button>
           </form>
         )}
       </div>
+
+      {/* Delete Customer Confirmation Modal */}
+      {showDeleteConfirm && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowDeleteConfirm(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm bg-white rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4"
+          >
+            <div className="space-y-1">
+              <h3 className="text-[16px] font-bold text-slate-900">Delete Selling Customer?</h3>
+              <p className="text-[13px] text-slate-500">
+                Are you sure you want to delete <strong>{customer.name}</strong>? This will also
+                remove their delivery orders and payment history.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(false)}
+                className="py-2.5 rounded-full border border-slate-200 text-slate-700 text-[13.5px] font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  deleteCustomer(customer.id);
+                  navigate('/app/admin/customers');
+                }}
+                className="py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[13.5px] font-semibold cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Collect Payment Modal */}
       {showPayModal && (

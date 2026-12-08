@@ -70,6 +70,7 @@ interface AppContextValue extends AppState {
   ) => void;
   addCustomer: (customer: Omit<Customer, 'id'>) => void;
   updateCustomer: (customer: Customer) => void;
+  deleteCustomer: (customerId: string) => void;
   saveCustomerSubscriptions: (
     customerId: string,
     subscriptions: CustomerSubscription[],
@@ -96,6 +97,7 @@ interface AppContextValue extends AppState {
   togglePurchasePaid: (purchaseId: string) => void;
   addPurchasingCustomer: (pc: Omit<PurchasingCustomer, 'id'>) => void;
   updatePurchasingCustomer: (pc: PurchasingCustomer) => void;
+  deletePurchasingCustomer: (farmerId: string) => void;
   addPlace: (place: string) => void;
   recordFarmerPayment: (
     farmerId: string,
@@ -827,6 +829,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
   };
 
+  const deleteCustomer = (customerId: string) => {
+    setState((prev) => ({
+      ...prev,
+      customers: prev.customers.filter((c) => c.id !== customerId),
+      orders: prev.orders.filter((o) => o.customerId !== customerId),
+      payments: prev.payments.filter((p) => p.customerId !== customerId),
+    }));
+    supabase
+      ?.from('customers')
+      .delete()
+      .eq('id', customerId)
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
+  };
+
   const updateCustomer = (updated: Customer) => {
     setState((prev) => ({
       ...prev,
@@ -1187,6 +1205,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         active: pc.active,
       })
       .eq('id', pc.id)
+      .then(({ error }) => {
+        if (error) setDbError(error.message);
+      });
+  };
+
+  const deletePurchasingCustomer = (farmerId: string) => {
+    setState((prev) => ({
+      ...prev,
+      purchasingCustomers: prev.purchasingCustomers.filter((x) => x.id !== farmerId),
+      purchases: prev.purchases.map((p) =>
+        p.farmerId === farmerId ? { ...p, farmerId: undefined } : p
+      ),
+    }));
+    supabase
+      ?.from('purchasing_customers')
+      .delete()
+      .eq('id', farmerId)
       .then(({ error }) => {
         if (error) setDbError(error.message);
       });
@@ -1800,6 +1835,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recordPayment,
         addCustomer,
         updateCustomer,
+        deleteCustomer,
         saveCustomerSubscriptions,
         addProduct,
         updateProduct,
@@ -1814,6 +1850,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         togglePurchasePaid,
         addPurchasingCustomer,
         updatePurchasingCustomer,
+        deletePurchasingCustomer,
         addPlace,
         recordFarmerPayment,
         addUser,
