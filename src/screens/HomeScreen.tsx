@@ -15,7 +15,7 @@ import { ScheduleType } from '../types';
 import { formatINR, getCurrentMonthISO, getDateISO, getGreeting, pad2 } from '../utils/format';
 import { DoodhLogo } from '../components/DoodhLogo';
 import { DateStepper } from '../components/DateStepper';
-import { MonthPicker } from '../components/MonthPicker';
+import { PeriodFilter, PeriodMode } from '../components/MonthPicker';
 import { InstallAppBanner } from '../components/InstallAppBanner';
 
 export const HomeScreen: React.FC = () => {
@@ -37,7 +37,9 @@ export const HomeScreen: React.FC = () => {
 
   const navigate = useNavigate();
   const [paymentScope, setPaymentScope] = useState<'All' | ScheduleType>('All');
+  const [salesPeriodMode, setSalesPeriodMode] = useState<PeriodMode>('monthly');
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthISO);
+  const [salesFilterDate, setSalesFilterDate] = useState(() => getDateISO(0));
   const [dateOffset, setDateOffset] = useState(0);
   const [scheduleTab, setScheduleTab] = useState<ScheduleType>('Morning');
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
@@ -46,7 +48,9 @@ export const HomeScreen: React.FC = () => {
 
   // Part 2: Purchase dashboard state
   const [purchaseScope, setPurchaseScope] = useState<'All' | ScheduleType>('All');
+  const [purchasePeriodMode, setPurchasePeriodMode] = useState<PeriodMode>('monthly');
   const [purchaseMonth, setPurchaseMonth] = useState(getCurrentMonthISO);
+  const [purchaseFilterDate, setPurchaseFilterDate] = useState(() => getDateISO(0));
   const [purchaseDateOffset, setPurchaseDateOffset] = useState(0);
   const [purchaseScheduleTab, setPurchaseScheduleTab] = useState<ScheduleType>('Morning');
 
@@ -60,11 +64,16 @@ export const HomeScreen: React.FC = () => {
   // Payments calculations
   const paymentStats = useMemo(() => {
     const currentMonth = getCurrentMonthISO();
+    const matchesPeriod = (dateStr: string) =>
+      salesPeriodMode === 'monthly'
+        ? dateStr.startsWith(selectedMonth)
+        : dateStr === salesFilterDate;
+
     const deliveredOrdersValue = orders
       .filter(
         (o) =>
           o.status === 'Delivered' &&
-          o.date.startsWith(selectedMonth) &&
+          matchesPeriod(o.date) &&
           (paymentScope === 'All' || o.schedule === paymentScope)
       )
       .reduce((sum, o) => {
@@ -82,11 +91,12 @@ export const HomeScreen: React.FC = () => {
     const received = payments
       .filter(
         (p) =>
-          p.date.startsWith(selectedMonth) &&
+          matchesPeriod(p.date) &&
           (!scopeCustomerIds || scopeCustomerIds.has(p.customerId))
       )
       .reduce((sum, p) => sum + p.amount, 0);
-    const activeBase = selectedMonth === currentMonth ? baseMonthBill : 0;
+    const activeBase =
+      salesPeriodMode === 'monthly' && selectedMonth === currentMonth ? baseMonthBill : 0;
     const scopeBase =
       paymentScope === 'All'
         ? activeBase
@@ -94,32 +104,54 @@ export const HomeScreen: React.FC = () => {
     const billSoFar = scopeBase + deliveredOrdersValue;
     const pending = Math.max(0, billSoFar - received);
     return { billSoFar, received, pending };
-  }, [orders, payments, paymentScope, baseMonthBill, selectedMonth]);
+  }, [
+    orders,
+    payments,
+    products,
+    customers,
+    paymentScope,
+    baseMonthBill,
+    salesPeriodMode,
+    selectedMonth,
+    salesFilterDate,
+  ]);
 
   // Purchase Payments & Quick Glance calculations
   const purchaseStats = useMemo(() => {
-    const monthPurchases = purchases.filter(
+    const matchesPeriod = (dateStr: string) =>
+      purchasePeriodMode === 'monthly'
+        ? dateStr.startsWith(purchaseMonth)
+        : dateStr === purchaseFilterDate;
+
+    const periodPurchases = purchases.filter(
       (p) =>
-        p.date.startsWith(purchaseMonth) &&
+        matchesPeriod(p.date) &&
         (purchaseScope === 'All' || p.schedule === purchaseScope)
     );
-    const totalPurchase = monthPurchases.reduce((s, p) => s + p.totalAmount, 0);
-    const legacyPaid = monthPurchases
+    const totalPurchase = periodPurchases.reduce((s, p) => s + p.totalAmount, 0);
+    const legacyPaid = periodPurchases
       .filter((p) => p.paymentStatus === 'Paid')
       .reduce((s, p) => s + p.totalAmount, 0);
     const lumpPaid =
       purchaseScope === 'All'
         ? (farmerPayments || [])
-            .filter((fp) => fp.date.startsWith(purchaseMonth))
+            .filter((fp) => matchesPeriod(fp.date))
             .reduce((s, fp) => s + fp.amount, 0)
         : 0;
     const paid = +(legacyPaid + lumpPaid).toFixed(2);
     const pending = Math.max(0, +(totalPurchase - paid).toFixed(2));
-    const totalLitres = monthPurchases.reduce((s, p) => s + p.quantityLitres, 0);
-    const pendingRecords = monthPurchases.filter((p) => p.paymentStatus === 'Pending').length;
-    const uniqueFarmers = new Set(monthPurchases.map((p) => p.farmerName.toLowerCase())).size;
+    const totalLitres = periodPurchases.reduce((s, p) => s + p.quantityLitres, 0);
+    const pendingRecords = periodPurchases.filter((p) => p.paymentStatus === 'Pending').length;
+    const uniqueFarmers = new Set(periodPurchases.map((p) => p.farmerName.toLowerCase())).size;
     return { totalPurchase, paid, pending, totalLitres, pendingRecords, uniqueFarmers };
-  }, [purchases, purchaseMonth, purchaseScope]);
+  }, [
+    purchases,
+    farmerPayments,
+    purchasePeriodMode,
+    purchaseMonth,
+    purchaseFilterDate,
+    purchaseScope,
+  ]);
 
   const purchaseDateISO = getDateISO(purchaseDateOffset);
   const purchaseProgress = useMemo(() => {
@@ -334,7 +366,16 @@ export const HomeScreen: React.FC = () => {
               <ChevronDown className="w-3.5 h-3.5 text-emerald-700" />
             </button>
 
-            <MonthPicker value={selectedMonth} onChange={setSelectedMonth} />
+            <PeriodFilter
+              mode={salesPeriodMode}
+              monthValue={selectedMonth}
+              dateValue={salesFilterDate}
+              onChange={(next) => {
+                setSalesPeriodMode(next.mode);
+                setSelectedMonth(next.monthValue);
+                setSalesFilterDate(next.dateValue);
+              }}
+            />
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-[0_1px_4px_rgba(15,23,42,0.03)]">
@@ -642,7 +683,16 @@ export const HomeScreen: React.FC = () => {
               <ChevronDown className="w-3.5 h-3.5 text-emerald-700" />
             </button>
 
-            <MonthPicker value={purchaseMonth} onChange={setPurchaseMonth} />
+            <PeriodFilter
+              mode={purchasePeriodMode}
+              monthValue={purchaseMonth}
+              dateValue={purchaseFilterDate}
+              onChange={(next) => {
+                setPurchasePeriodMode(next.mode);
+                setPurchaseMonth(next.monthValue);
+                setPurchaseFilterDate(next.dateValue);
+              }}
+            />
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-[0_1px_4px_rgba(15,23,42,0.03)]">

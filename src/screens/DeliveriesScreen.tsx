@@ -50,9 +50,9 @@ export const DeliveriesScreen: React.FC = () => {
 
   // Filter bottom sheet state (matches Screenshot 2)
   const [showFilters, setShowFilters] = useState(false);
-  const [appliedSchedule, setAppliedSchedule] = useState<'All' | ScheduleType>('All');
+  const [appliedSchedule, setAppliedSchedule] = useState<'All' | ScheduleType>('Morning');
   const [appliedRouteId, setAppliedRouteId] = useState<string | null>(null);
-  const [draftSchedule, setDraftSchedule] = useState<'All' | ScheduleType>('All');
+  const [draftSchedule, setDraftSchedule] = useState<'All' | ScheduleType>('Morning');
   const [draftRouteId, setDraftRouteId] = useState<string | null>(null);
 
   // Edit order modal
@@ -70,6 +70,23 @@ export const DeliveriesScreen: React.FC = () => {
     ensureOrdersForDate(getDateISO(nextOffset));
     setSelectedIds([]);
   };
+
+  const scheduleCounts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    let morning = 0;
+    let evening = 0;
+    orders.forEach((o) => {
+      if (o.date !== selectedDateISO) return;
+      if (appliedRouteId && o.routeId !== appliedRouteId) return;
+      if (q) {
+        const hay = `${o.customerName} ${o.productName} ${o.agentName} ${o.routeName}`.toLowerCase();
+        if (!hay.includes(q)) return;
+      }
+      if (o.schedule === 'Morning') morning += 1;
+      else if (o.schedule === 'Evening') evening += 1;
+    });
+    return { morning, evening };
+  }, [orders, selectedDateISO, appliedRouteId, searchQuery]);
 
   // Base orders filtered by date, search, schedule & route
   const baseFilteredOrders = useMemo(() => {
@@ -226,6 +243,40 @@ export const DeliveriesScreen: React.FC = () => {
               )}
             </button>
           </div>
+        </div>
+
+        {/* Morning / Evening Customer Tabs */}
+        <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-white border border-slate-200/80 mb-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <button
+            type="button"
+            onClick={() => {
+              setAppliedSchedule('Morning');
+              setSelectedIds([]);
+            }}
+            className={`py-2 px-3 rounded-xl text-[13px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              appliedSchedule === 'Morning'
+                ? 'bg-[#16A34A] text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Sun className="w-4 h-4" />
+            <span>Morning ({scheduleCounts.morning})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAppliedSchedule('Evening');
+              setSelectedIds([]);
+            }}
+            className={`py-2 px-3 rounded-xl text-[13px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              appliedSchedule === 'Evening'
+                ? 'bg-[#16A34A] text-white shadow-sm'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Moon className="w-4 h-4" />
+            <span>Evening ({scheduleCounts.evening})</span>
+          </button>
         </div>
 
         {/* Status Pills */}

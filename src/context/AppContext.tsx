@@ -10,6 +10,7 @@ import {
   DeliveryOrder,
   DeliveryStatus,
   FarmerPaymentRecord,
+  GeneratedBill,
   MilkPurchase,
   PaymentRecord,
   Product,
@@ -41,6 +42,7 @@ interface AppState {
   farmerPayments: FarmerPaymentRecord[];
   purchases: MilkPurchase[];
   purchasingCustomers: PurchasingCustomer[];
+  generatedBills: GeneratedBill[];
   places: string[];
   baseMonthBill: number;
 }
@@ -146,6 +148,7 @@ const defaultState: AppState = {
   farmerPayments: [],
   purchases: [],
   purchasingCustomers: [],
+  generatedBills: [],
   places: ['Bhadrachalam', 'Sarapaka'],
   baseMonthBill: 0,
 };
@@ -245,7 +248,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
 
-      const [usersRes, prodRes, agentRes, routeRes, custRes, ordRes, payRes, purRes, pCustRes] =
+      const [usersRes, prodRes, agentRes, routeRes, custRes, ordRes, payRes, purRes, pCustRes, genBillsRes] =
         await Promise.all([
           supabase.from('app_users').select('*'),
           supabase.from('products').select('*'),
@@ -256,6 +259,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           supabase.from('payments').select('*').order('created_at', { ascending: false }),
           supabase.from('milk_purchases').select('*').order('created_at', { ascending: false }),
           supabase.from('purchasing_customers').select('*').order('created_at', { ascending: false }),
+          supabase.from('generated_bills').select('*').order('period_start', { ascending: false }),
         ]);
 
       if (cancelled) return;
@@ -265,15 +269,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev,
         profile: p
           ? {
-              farmName: p.farm_name,
-              brandName: p.brand_name,
-              registeredEntityName: p.registered_entity_name || '',
-              gstNumber: p.gst_number || '',
-              ownerName: p.owner_name,
-              phone: p.phone,
-              address: p.address,
-              logoUrl: p.logo_url || '/bijjam-farms-logo.jpg',
-            }
+            farmName: p.farm_name,
+            brandName: p.brand_name,
+            registeredEntityName: p.registered_entity_name || '',
+            gstNumber: p.gst_number || '',
+            ownerName: p.owner_name,
+            phone: p.phone,
+            address: p.address,
+            logoUrl: p.logo_url || '/bijjam-farms-logo.jpg',
+          }
           : prev.profile,
         baseMonthBill: p ? Number(p.base_month_bill ?? 0) : 0,
         users:
@@ -393,6 +397,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               active: pc.active,
             };
           }) || prev.purchasingCustomers,
+        generatedBills:
+          genBillsRes.data?.map((gb) => ({
+            id: gb.id,
+            billType: gb.bill_type,
+            entityId: gb.entity_id,
+            entityName: gb.entity_name,
+            entityCode: gb.entity_code || undefined,
+            entityPhone: gb.entity_phone || undefined,
+            periodKey: gb.period_key,
+            periodLabel: gb.period_label,
+            periodStart: gb.period_start,
+            periodEnd: gb.period_end,
+            itemCount: Number(gb.item_count ?? 0),
+            totalQty: Number(gb.total_qty ?? 0),
+            totalAmount: Number(gb.total_amount ?? 0),
+            generatedAt: gb.generated_at,
+          })) || prev.generatedBills || [],
       }));
       setDbConnected(true);
 
@@ -632,7 +653,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const delta =
       existing.status === 'Delivered'
         ? getOrderTotalWithGst(prod.id, prod.price, qty) -
-          getOrderTotalWithGst(existing.productId, existing.unitPrice, existing.quantity)
+        getOrderTotalWithGst(existing.productId, existing.unitPrice, existing.quantity)
         : 0;
     const { nextCustomers, updatedCustomer } = applyDeliveryBalanceDelta(
       state.customers,
@@ -646,13 +667,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       orders: prev.orders.map((o) =>
         o.id === orderId
           ? {
-              ...o,
-              productId: prod.id,
-              productName: prod.name,
-              productUnit: prod.unit,
-              unitPrice: prod.price,
-              quantity: qty,
-            }
+            ...o,
+            productId: prod.id,
+            productName: prod.name,
+            productUnit: prod.unit,
+            unitPrice: prod.price,
+            quantity: qty,
+          }
           : o
       ),
     }));
@@ -753,22 +774,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newOrder: DeliveryOrder | null =
       !cust.isOnVacation && cust.active && prod && route && agent
         ? {
-            id: `ord-${today}-${newId}`,
-            date: today,
-            customerId: newId,
-            customerName: cust.name,
-            productId: prod.id,
-            productName: prod.name,
-            productUnit: prod.unit,
-            quantity: cust.quantity,
-            unitPrice: prod.price,
-            schedule: cust.schedule,
-            routeId: route.id,
-            routeName: route.name,
-            agentId: agent.id,
-            agentName: agent.name,
-            status: 'Pending',
-          }
+          id: `ord-${today}-${newId}`,
+          date: today,
+          customerId: newId,
+          customerName: cust.name,
+          productId: prod.id,
+          productName: prod.name,
+          productUnit: prod.unit,
+          quantity: cust.quantity,
+          unitPrice: prod.price,
+          schedule: cust.schedule,
+          routeId: route.id,
+          routeName: route.name,
+          agentId: agent.id,
+          agentName: agent.name,
+          status: 'Pending',
+        }
         : null;
 
     setState((prev) => ({
@@ -1081,7 +1102,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         total_amount: newPurchase.totalAmount,
         payment_status: newPurchase.paymentStatus,
       })
-      .then(() => {});
+      .then(() => { });
   };
 
   const togglePurchasePaid = (purchaseId: string) => {
@@ -1314,7 +1335,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         active: user.active,
       })
       .eq('id', user.id)
-      .then(() => {});
+      .then(() => { });
   };
 
   const resetUserPassword = async (params: {
@@ -1408,12 +1429,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       users: prev.users.map((u) =>
         u.id === targetId
           ? {
-              ...u,
-              name: cleanName,
-              phone: cleanPhone,
-              email: cleanEmail || u.email,
-              avatarUrl: cleanAvatar,
-            }
+            ...u,
+            name: cleanName,
+            phone: cleanPhone,
+            email: cleanEmail || u.email,
+            avatarUrl: cleanAvatar,
+          }
           : u
       ),
     }));
@@ -1507,7 +1528,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const sessionEmail = session?.user?.email?.toLowerCase();
   const matchedDbUser = session?.user
     ? state.users.find((u) => u.id === session.user.id) ||
-      (sessionEmail ? state.users.find((u) => u.email?.toLowerCase() === sessionEmail) : undefined)
+    (sessionEmail ? state.users.find((u) => u.email?.toLowerCase() === sessionEmail) : undefined)
     : state.users.find((u) => u.id === state.currentUserId) || state.users[0];
 
   const fallbackRole: AppUser['role'] =
@@ -1536,8 +1557,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       users:
         currentUser.role === 'Owner'
           ? prev.users.map((u) =>
-              u.id === currentUser.id ? { ...u, name: profile.ownerName } : u
-            )
+            u.id === currentUser.id ? { ...u, name: profile.ownerName } : u
+          )
           : prev.users,
     }));
     supabase
@@ -1678,42 +1699,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newTodayOrders: DeliveryOrder[] =
       todayISO >= effectiveFromDate
         ? subscriptions.flatMap((sub) => {
-            if (!isSingleSubscriptionActiveOnDate(sub, todayISO, updatedCustomer.active)) {
-              return [];
-            }
-            const prod = state.products.find((p) => p.id === sub.productId);
-            if (!prod) return [];
-            const route =
-              state.routes.find((r) => r.id === sub.routeId) ||
-              state.routes.find((r) => r.schedule === sub.schedule) ||
-              state.routes[0];
-            const agent =
-              (route ? state.agents.find((a) => a.id === route.agentId) : undefined) ||
-              state.agents[0];
-            const ordId =
-              sub.id === 'primary'
-                ? `ord-${todayISO}-${customerId}`
-                : `ord-${todayISO}-${customerId}-${sub.id}`;
-            return [
-              {
-                id: ordId,
-                date: todayISO,
-                customerId,
-                customerName: updatedCustomer.name,
-                productId: prod.id,
-                productName: prod.name,
-                productUnit: prod.unit,
-                quantity: sub.quantity,
-                unitPrice: prod.price,
-                schedule: sub.schedule,
-                routeId: route?.id || '',
-                routeName: route?.name || 'Unassigned Route',
-                agentId: agent?.id || '',
-                agentName: agent?.name || 'Unassigned Agent',
-                status: 'Pending' as DeliveryStatus,
-              },
-            ];
-          })
+          if (!isSingleSubscriptionActiveOnDate(sub, todayISO, updatedCustomer.active)) {
+            return [];
+          }
+          const prod = state.products.find((p) => p.id === sub.productId);
+          if (!prod) return [];
+          const route =
+            state.routes.find((r) => r.id === sub.routeId) ||
+            state.routes.find((r) => r.schedule === sub.schedule) ||
+            state.routes[0];
+          const agent =
+            (route ? state.agents.find((a) => a.id === route.agentId) : undefined) ||
+            state.agents[0];
+          const ordId =
+            sub.id === 'primary'
+              ? `ord-${todayISO}-${customerId}`
+              : `ord-${todayISO}-${customerId}-${sub.id}`;
+          return [
+            {
+              id: ordId,
+              date: todayISO,
+              customerId,
+              customerName: updatedCustomer.name,
+              productId: prod.id,
+              productName: prod.name,
+              productUnit: prod.unit,
+              quantity: sub.quantity,
+              unitPrice: prod.price,
+              schedule: sub.schedule,
+              routeId: route?.id || '',
+              routeName: route?.name || 'Unassigned Route',
+              agentId: agent?.id || '',
+              agentName: agent?.name || 'Unassigned Agent',
+              status: 'Pending' as DeliveryStatus,
+            },
+          ];
+        })
         : [];
 
     setState((prev) => ({

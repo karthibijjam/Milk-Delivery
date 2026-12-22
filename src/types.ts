@@ -157,3 +157,20 @@ export interface FarmerPaymentRecord {
   mode: 'Cash' | 'UPI' | 'Bank';
   note?: string;
 }
+
+export interface GeneratedBill {
+  id: string;
+  billType: 'selling_monthly' | 'purchase_10day';
+  entityId: string;
+  entityName: string;
+  entityCode?: string;
+  entityPhone?: string;
+  periodKey: string;
+  periodLabel: string;
+  periodStart: string;
+  periodEnd: string;
+  itemCount: number;
+  totalQty: number;
+  totalAmount: number;
+  generatedAt: string;
+}

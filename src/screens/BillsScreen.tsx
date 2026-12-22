@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   CheckCircle2,
+  FileText,
   IndianRupee,
   Plus,
   Search,
@@ -13,7 +15,7 @@ import { formatINR, getCurrentMonthISO } from '../utils/format';
 import { MonthPicker } from '../components/MonthPicker';
 import { PaymentEntryModal } from '../components/PaymentEntryModal';
 
-type BillFilter = 'all' | 'due' | 'paid' | 'payments' | 'payouts';
+type BillFilter = 'all' | 'due' | 'paid' | 'payments' | 'payouts' | 'selling_auto' | 'purchase_auto';
 
 export const BillsScreen: React.FC = () => {
   const {
@@ -23,10 +25,12 @@ export const BillsScreen: React.FC = () => {
     payments,
     farmerPayments,
     orders,
+    generatedBills,
     baseMonthBill,
     recordPayment,
     recordFarmerPayment,
   } = useApp();
+  const navigate = useNavigate();
   const [filter, setFilter] = useState<BillFilter>('all');
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonthISO);
   const [showSearch, setShowSearch] = useState(false);
@@ -80,6 +84,35 @@ export const BillsScreen: React.FC = () => {
       return true;
     });
   }, [farmerPayments, selectedMonth, query]);
+
+  const monthSellingAutoBills = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (generatedBills || []).filter((gb) => {
+      if (gb.billType !== 'selling_monthly') return false;
+      if (!gb.periodKey.startsWith(selectedMonth)) return false;
+      if (q && !`${gb.entityName} ${gb.entityPhone || ''} ${gb.periodLabel}`.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [generatedBills, selectedMonth, query]);
+
+  const monthPurchaseAutoBills = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (generatedBills || []).filter((gb) => {
+      if (gb.billType !== 'purchase_10day') return false;
+      if (!gb.periodKey.startsWith(selectedMonth)) return false;
+      if (
+        q &&
+        !`${gb.entityName} ${gb.entityCode || ''} ${gb.entityPhone || ''} ${gb.periodLabel}`
+          .toLowerCase()
+          .includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [generatedBills, selectedMonth, query]);
 
   const filteredCustomers = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -165,16 +198,17 @@ export const BillsScreen: React.FC = () => {
             { id: 'paid', label: 'Cleared' },
             { id: 'payments', label: `Received (${monthPayments.length})` },
             { id: 'payouts', label: `Paid Farmers (${monthFarmerPayments.length})` },
+            { id: 'selling_auto', label: `Monthly Bills (${monthSellingAutoBills.length})` },
+            { id: 'purchase_auto', label: `10-Day Pur. Bills (${monthPurchaseAutoBills.length})` },
           ].map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setFilter(t.id as BillFilter)}
-              className={`shrink-0 px-3.5 py-1.5 rounded-full text-[13px] font-semibold border transition-colors cursor-pointer ${
-                filter === t.id
+              className={`shrink-0 px-3.5 py-1.5 rounded-full text-[13px] font-semibold border transition-colors cursor-pointer ${filter === t.id
                   ? 'bg-white text-[#15803D] border-[#15803D] shadow-sm'
                   : 'bg-white/80 text-slate-500 border-slate-200/80'
-              }`}
+                }`}
             >
               {t.label}
             </button>
@@ -206,8 +240,87 @@ export const BillsScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Payments History View */}
-        {filter === 'payouts' ? (
+        {/* Auto-Generated Bills Views */}
+        {filter === 'selling_auto' ? (
+          monthSellingAutoBills.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center">
+              <FileText className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+              <p className="text-[14px] font-semibold text-slate-600">
+                No auto-generated monthly bills for {selectedMonth}
+              </p>
+              <p className="text-[12.5px] text-slate-400 mt-1">
+                Selling bills generate automatically at midnight on the 1st of the next month (1st to last date).
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {monthSellingAutoBills.map((gb) => (
+                <button
+                  key={gb.id}
+                  type="button"
+                  onClick={() => navigate(`/app/admin/customers/${gb.entityId}`)}
+                  className="w-full text-left bg-white rounded-2xl border border-slate-200/80 px-4 py-3 flex items-center justify-between gap-2 hover:border-[#15803D] cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-bold text-slate-800 truncate">{gb.entityName}</p>
+                    <p className="text-[12px] text-slate-500 mt-0.5">
+                      {gb.periodLabel} • {gb.itemCount} deliveries ({gb.totalQty} units)
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-[15px] font-extrabold text-[#15803D]">
+                      {formatINR(gb.totalAmount)}
+                    </p>
+                    <p className="text-[10.5px] text-slate-400">Auto-generated</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )
+        ) : filter === 'purchase_auto' ? (
+          monthPurchaseAutoBills.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center">
+              <FileText className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+              <p className="text-[14px] font-semibold text-slate-600">
+                No auto-generated 10-day purchase bills for {selectedMonth}
+              </p>
+              <p className="text-[12.5px] text-slate-400 mt-1">
+                Purchase bills generate automatically at midnight after each cycle (1–10, 11–20, 21–End).
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {monthPurchaseAutoBills.map((gb) => (
+                <button
+                  key={gb.id}
+                  type="button"
+                  onClick={() => {
+                    if (!gb.entityId.startsWith('name:')) {
+                      navigate(`/app/admin/purchasing-customers/${gb.entityId}`);
+                    }
+                  }}
+                  className="w-full text-left bg-white rounded-2xl border border-slate-200/80 px-4 py-3 flex items-center justify-between gap-2 hover:border-[#15803D] cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-bold text-slate-800 truncate">
+                      {gb.entityCode ? `#${gb.entityCode} ` : ''}
+                      {gb.entityName}
+                    </p>
+                    <p className="text-[12px] text-slate-500 mt-0.5">
+                      {gb.periodLabel} • {gb.itemCount} entries ({gb.totalQty.toFixed(1)} L)
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-[15px] font-extrabold text-amber-700">
+                      {formatINR(gb.totalAmount)}
+                    </p>
+                    <p className="text-[10.5px] text-slate-400">Auto-generated</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )
+        ) : filter === 'payouts' ? (
           monthFarmerPayments.length === 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center">
               <Wallet className="w-8 h-8 text-slate-300 mx-auto mb-2" />
@@ -383,11 +496,10 @@ export const BillsScreen: React.FC = () => {
                       key={m}
                       type="button"
                       onClick={() => setPayMode(m)}
-                      className={`py-2 rounded-xl text-[13px] font-semibold border cursor-pointer ${
-                        payMode === m
+                      className={`py-2 rounded-xl text-[13px] font-semibold border cursor-pointer ${payMode === m
                           ? 'bg-emerald-50 border-[#15803D] text-[#15803D]'
                           : 'border-slate-200 text-slate-600'
-                      }`}
+                        }`}
                     >
                       {m}
                     </button>

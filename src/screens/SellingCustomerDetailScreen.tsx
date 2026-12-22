@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  ExternalLink,
   FileText,
   IndianRupee,
   MapPin,
@@ -22,12 +23,15 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { CustomerSubscription } from '../types';
 import { formatINR, formatMonthLabel, getCurrentMonthISO, getDateISO, pad2 } from '../utils/format';
-import { generateSalesBillPDF } from '../utils/reportGenerator';
+import { GeneratedPdfResult, generateSalesBillPDF } from '../utils/reportGenerator';
 import { computeMonthlyLedger } from '../utils/ledger';
+import { MonthPicker } from '../components/MonthPicker';
+import { PdfCanvasPreview } from '../components/PdfCanvasPreview';
 import {
   formatSingleSubscriptionFrequency,
   getCustomerSubscriptions,
@@ -67,6 +71,13 @@ export const SellingCustomerDetailScreen: React.FC = () => {
   );
   const [billMonth, setBillMonth] = useState(getCurrentMonthISO());
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
+  const [salesPdfPreview, setSalesPdfPreview] = useState<GeneratedPdfResult | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (salesPdfPreview?.blobUrl) URL.revokeObjectURL(salesPdfPreview.blobUrl);
+    };
+  }, [salesPdfPreview]);
   const [showSubModal, setShowSubModal] = useState(false);
   const [editingSub, setEditingSub] = useState<CustomerSubscription | null>(null);
   const [isNewSub, setIsNewSub] = useState(false);
@@ -739,14 +750,14 @@ export const SellingCustomerDetailScreen: React.FC = () => {
               products,
               startDate: tStart,
               endDate: tEnd,
-              periodLabel: formatMonthLabel(targetMonthISO),
+              periodLabel: `${formatMonthLabel(targetMonthISO)} (1st – ${tLastDay}${tLastDay === 31 ? 'st' : 'th'})`,
               orders: monthOrdersAll,
               previousBilled: tPrevBilled,
               previousPaid: tPrevPaid,
               previousRemaining: tPrevRemaining,
             });
-            res.download();
-            setPdfNotice(`Sales Bill ready (${formatMonthLabel(targetMonthISO)}): ${res.filename}`);
+            setSalesPdfPreview(res);
+            setPdfNotice(`Sales Bill ready (1st – ${tLastDay} ${formatMonthLabel(targetMonthISO)}): ${res.filename}`);
             setTimeout(() => setPdfNotice(null), 4000);
           };
 
@@ -790,26 +801,36 @@ export const SellingCustomerDetailScreen: React.FC = () => {
           return (
             <div className="space-y-3">
               {/* Month Switcher */}
-              <div className="bg-white rounded-2xl border border-slate-200/80 px-3 py-2 flex items-center justify-between">
+              <div className="bg-white rounded-2xl border border-slate-200/80 px-3 py-2 flex items-center justify-between gap-2">
                 <button
                   type="button"
-                  onClick={() => shiftBillMonth(-1)}
-                  className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer"
+                  onClick={() => {
+                    shiftBillMonth(-1);
+                    setSalesPdfPreview(null);
+                  }}
+                  className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer shrink-0"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
-                <div className="text-center">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Merged Bill Period
+                <div className="flex flex-col items-center gap-1">
+                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                    Monthly Bill (1st – {lastDay})
                   </p>
-                  <p className="text-[14.5px] font-bold text-slate-900">
-                    {formatMonthLabel(billMonth)}
-                  </p>
+                  <MonthPicker
+                    value={billMonth}
+                    onChange={(m) => {
+                      setBillMonth(m);
+                      setSalesPdfPreview(null);
+                    }}
+                  />
                 </div>
                 <button
                   type="button"
-                  onClick={() => shiftBillMonth(1)}
-                  className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer"
+                  onClick={() => {
+                    shiftBillMonth(1);
+                    setSalesPdfPreview(null);
+                  }}
+                  className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer shrink-0"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -1003,8 +1024,8 @@ export const SellingCustomerDetailScreen: React.FC = () => {
                   onClick={() => void handleDownloadMergedBill(billMonth)}
                   className="py-3 px-2 rounded-2xl bg-[#15803D] hover:bg-[#166534] text-white text-[12px] font-bold flex items-center justify-center gap-1 shadow-sm cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span>PDF Bill</span>
+                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                  <span>Generate Bill</span>
                 </button>
                 <button
                   type="button"
@@ -1026,6 +1047,43 @@ export const SellingCustomerDetailScreen: React.FC = () => {
                   <span>+ Pay</span>
                 </button>
               </div>
+
+              {salesPdfPreview && (
+                <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[14px] font-bold text-slate-900 truncate">
+                        Monthly Sales Bill Ready
+                      </p>
+                      <p className="text-[11.5px] text-slate-400 truncate">
+                        {salesPdfPreview.filename}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {!Capacitor.isNativePlatform() && (
+                        <a
+                          href={salesPdfPreview.blobUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
+                          title="Open PDF in new tab"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={salesPdfPreview.download}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-emerald-700 text-white text-[13px] font-semibold cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>{Capacitor.isNativePlatform() ? 'Share / Save' : 'Download'}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <PdfCanvasPreview blobUrl={salesPdfPreview.blobUrl} />
+                </div>
+              )}
 
               {/* Simple Chronological Ledger */}
               <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">

@@ -7,8 +7,10 @@ import {
   DairyProfile,
   DeliveryOrder,
   FarmerPaymentRecord,
+  MilkPurchase,
   PaymentRecord,
   Product,
+  PurchasingCustomer,
 } from '../types';
 
 export interface GeneratedPdfResult {
@@ -982,4 +984,104 @@ export async function generatePnLReportPDF(params: {
   });
 
   return finalizePdf(doc, `Bijjam_Farms_PnL_Report_${new Date().toISOString().slice(0, 10)}.pdf`);
+}
+
+export async function generateFarmer10DayBillPDF(params: {
+  profile: DairyProfile;
+  farmer: PurchasingCustomer;
+  startDate: string;
+  endDate: string;
+  periodLabel: string;
+  purchases: MilkPurchase[];
+  paidInPeriod: number;
+}): Promise<GeneratedPdfResult> {
+  const { profile, farmer, startDate, endDate, periodLabel, purchases, paidInPeriod } = params;
+  const doc = new jsPDF();
+
+  let y = await addFarmHeader(
+    doc,
+    profile,
+    'FARMER 10-DAY PURCHASE BILL',
+    `Period: ${periodLabel}  (${startDate} to ${endDate})`
+  );
+
+  // Farmer info box
+  doc.setDrawColor(226, 232, 240);
+  doc.setFillColor(248, 250, 252);
+  doc.roundedRect(14, y, 182, 22, 2, 2, 'FD');
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(10.5);
+  doc.setFont('helvetica', 'bold');
+  doc.text(
+    `Supplier: ${farmer.farmerCode ? `#${farmer.farmerCode} ` : ''}${farmer.name}`,
+    18,
+    y + 7.5
+  );
+  doc.setFontSize(9);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Phone: ${farmer.phone || '-'}`, 18, y + 14.5);
+  doc.text(
+    `Place: ${farmer.place || farmer.address || '-'}`,
+    115,
+    y + 14.5
+  );
+
+  y += 28;
+
+  const sorted = [...purchases].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const totalLitres = sorted.reduce((s, p) => s + p.quantityLitres, 0);
+  const totalAmount = sorted.reduce((s, p) => s + p.totalAmount, 0);
+  const netPayable = Math.max(0, +(totalAmount - paidInPeriod).toFixed(2));
+
+  const rows =
+    sorted.length > 0
+      ? sorted.map((p, idx) => [
+          idx + 1,
+          p.date,
+          p.schedule,
+          p.milkType,
+          `${Number(p.quantityLitres.toFixed(2))} L`,
+          p.fatPercent !== undefined ? `${p.fatPercent}%` : '-',
+          rs(p.ratePerLitre),
+          rs(p.totalAmount),
+        ])
+      : [['-', '-', '-', 'No milk purchases in this 10-day cycle', '0 L', '-', rs(0), rs(0)]];
+
+  autoTable(doc, {
+    startY: y,
+    head: [['#', 'Date', 'Slot', 'Milk Type', 'Qty', 'Fat %', 'Rate', 'Amount']],
+    body: rows,
+    styles: { fontSize: 8.5, cellPadding: 2.4 },
+    headStyles: { fillColor: [22, 101, 52], textColor: 255 },
+  });
+
+  const rawFinalY =
+    (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y + 30;
+  let sumY = rawFinalY + 6;
+  if (sumY > 245) {
+    doc.addPage();
+    sumY = 20;
+  }
+
+  doc.setDrawColor(226, 232, 240);
+  doc.setFillColor(248, 250, 252);
+  doc.roundedRect(14, sumY, 182, 26, 2, 2, 'FD');
+
+  doc.setFontSize(9);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Total Milk Supplied: ${totalLitres.toFixed(2)} L  (${sorted.length} entries)`, 18, sumY + 8);
+  doc.text(`Total Purchase Amount: ${rs(totalAmount)}`, 18, sumY + 15);
+  doc.text(`Paid in Period: ${rs(paidInPeriod)}`, 18, sumY + 21.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(22, 101, 52);
+  doc.text(`Net Payable: ${rs(netPayable)}`, 132, sumY + 15.5);
+
+  const safeName = farmer.name.replace(/[^a-z0-9]/gi, '_');
+  const safePeriod = periodLabel.replace(/[^a-z0-9]/gi, '_');
+  return finalizePdf(doc, `Purchase_Bill_${safeName}_${safePeriod}.pdf`);
 }

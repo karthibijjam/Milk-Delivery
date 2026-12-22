@@ -2,26 +2,35 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   Droplets,
+  ExternalLink,
   FileText,
   IndianRupee,
   MapPin,
   Phone,
+  Send,
   Trash2,
   X,
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { formatINR, formatMonthLabel, getCurrentMonthISO, pad2 } from '../utils/format';
 import { computeMonthlyLedger } from '../utils/ledger';
+import { MonthPicker } from '../components/MonthPicker';
+import { PdfCanvasPreview } from '../components/PdfCanvasPreview';
+import { GeneratedPdfResult, generateFarmer10DayBillPDF } from '../utils/reportGenerator';
 
 export const PurchasingCustomerDetailScreen: React.FC = () => {
   const { farmerId } = useParams<{ farmerId: string }>();
   const navigate = useNavigate();
   const {
+    profile,
     purchasingCustomers,
     purchases,
     farmerPayments,
@@ -51,6 +60,16 @@ export const PurchasingCustomerDetailScreen: React.FC = () => {
   const [savedNotice, setSavedNotice] = useState(false);
   const [editError, setEditError] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showLedgerDropdown, setShowLedgerDropdown] = useState(false);
+  const [cycleMonth, setCycleMonth] = useState(getCurrentMonthISO);
+  const [cycleSlot, setCycleSlot] = useState<'1-10' | '11-20' | '21-end'>('1-10');
+  const [cyclePdfPreview, setCyclePdfPreview] = useState<GeneratedPdfResult | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (cyclePdfPreview?.blobUrl) URL.revokeObjectURL(cyclePdfPreview.blobUrl);
+    };
+  }, [cyclePdfPreview]);
 
   useEffect(() => {
     if (!farmer) return;
@@ -333,238 +352,461 @@ export const PurchasingCustomerDetailScreen: React.FC = () => {
             })
             .reverse();
 
+          const [cy, cm] = cycleMonth.split('-').map(Number);
+          const cycleMonthLastDay = new Date(cy, cm, 0).getDate();
+          const cycleStart =
+            cycleSlot === '1-10'
+              ? `${cycleMonth}-01`
+              : cycleSlot === '11-20'
+              ? `${cycleMonth}-11`
+              : `${cycleMonth}-21`;
+          const cycleEnd =
+            cycleSlot === '1-10'
+              ? `${cycleMonth}-10`
+              : cycleSlot === '11-20'
+              ? `${cycleMonth}-20`
+              : `${cycleMonth}-${pad2(cycleMonthLastDay)}`;
+          const cycleRangeLabel =
+            cycleSlot === '1-10'
+              ? '1st – 10th'
+              : cycleSlot === '11-20'
+              ? '11th – 20th'
+              : `21st – ${cycleMonthLastDay}${cycleMonthLastDay === 31 ? 'st' : 'th'}`;
+          const cyclePeriodLabel = `${formatMonthLabel(cycleMonth)} (${cycleRangeLabel})`;
+
+          const cyclePurchases = farmerPurchases.filter(
+            (p) => p.date >= cycleStart && p.date <= cycleEnd
+          );
+          const cycleLitres = cyclePurchases.reduce((s, p) => s + p.quantityLitres, 0);
+          const cycleAmount = cyclePurchases.reduce((s, p) => s + p.totalAmount, 0);
+          const cyclePaid = allFarmerPayments
+            .filter((p) => p.date >= cycleStart && p.date <= cycleEnd)
+            .reduce((s, p) => s + p.amount, 0);
+          const cycleNetPayable = Math.max(0, +(cycleAmount - cyclePaid).toFixed(2));
+
+          const handleGenerate10DayBill = async () => {
+            const res = await generateFarmer10DayBillPDF({
+              profile,
+              farmer,
+              startDate: cycleStart,
+              endDate: cycleEnd,
+              periodLabel: cyclePeriodLabel,
+              purchases: cyclePurchases,
+              paidInPeriod: cyclePaid,
+            });
+            setCyclePdfPreview(res);
+          };
+
+          const handleSend10DayWhatsApp = () => {
+            const msg = [
+              `*${profile.farmName || 'Bijjam Farms'} — 10-Day Purchase Bill*`,
+              `Farmer: *${farmer.farmerCode ? `#${farmer.farmerCode} ` : ''}${farmer.name}*`,
+              `Period: *${cyclePeriodLabel}* (${cycleStart} to ${cycleEnd})`,
+              `Entries: ${cyclePurchases.length} • Milk: ${cycleLitres.toFixed(1)} L`,
+              `Total Purchase: ${formatINR(cycleAmount)}`,
+              `Paid in Period: ${formatINR(cyclePaid)}`,
+              `*Net Payable: ${formatINR(cycleNetPayable)}*`,
+              `Thank you!`,
+            ].join('\n');
+            const digits = (farmer.phone || '').replace(/\D/g, '');
+            const waPhone =
+              digits.length === 10 ? `91${digits}` : digits.length > 10 ? digits : '';
+            const waUrl = waPhone
+              ? `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`
+              : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+            window.open(waUrl, '_blank', 'noopener,noreferrer');
+          };
+
           return (
             <div className="space-y-3">
-              {/* Month Switcher */}
-              <div className="bg-white rounded-2xl border border-slate-200/80 px-3 py-2 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => shiftBillMonth(-1)}
-                  className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <div className="text-center">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Merged Payout Period
-                  </p>
-                  <p className="text-[14.5px] font-bold text-slate-900">
-                    {formatMonthLabel(billMonth)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => shiftBillMonth(1)}
-                  className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* 2-Column Merged Payout Card */}
+              {/* Collapsible Dropdown: Merged Farmer Bill & Chronological Ledger */}
               <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-sm">
-                <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-100 flex items-center justify-between">
-                  <span className="text-[12px] font-bold text-[#15803D] flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5" />
-                    Merged Farmer Bill
-                  </span>
-                  <span className="text-[11px] font-semibold text-emerald-700">
-                    Carry-Forward + Current
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 divide-x divide-slate-100">
-                  <div className="p-3.5 space-y-1.5">
-                    <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
-                      1. Previous Balance
-                    </p>
-                    <div className="flex justify-between text-[12px] text-slate-600">
-                      <span>Purchased:</span>
-                      <span className="font-semibold">{formatINR(prevTotal)}</span>
-                    </div>
-                    <div className="flex justify-between text-[12px] text-emerald-700">
-                      <span>Paid:</span>
-                      <span className="font-semibold">-{formatINR(prevPaid)}</span>
-                    </div>
-                    <div className="pt-1.5 border-t border-slate-100 flex justify-between text-[13px] font-bold">
-                      <span className="text-slate-700">Unpaid:</span>
-                      <span
-                        className={
-                          prevRemaining > 0 ? 'text-amber-600' : 'text-emerald-700'
-                        }
-                      >
-                        {formatINR(prevRemaining)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="p-3.5 space-y-1.5">
-                    <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
-                      2. This Month
-                    </p>
-                    <div className="flex justify-between text-[12px] text-slate-600">
-                      <span>Milk Qty:</span>
-                      <span className="font-semibold">{monthLitres.toFixed(1)} L</span>
-                    </div>
-                    <div className="flex justify-between text-[12px] text-slate-600">
-                      <span>Total:</span>
-                      <span className="font-semibold">{formatINR(monthTotal)}</span>
-                    </div>
-                    <div className="flex justify-between text-[12px] text-emerald-700">
-                      <span>Paid:</span>
-                      <span className="font-semibold">-{formatINR(monthPaid)}</span>
-                    </div>
-                    <div className="pt-1.5 border-t border-slate-100 flex justify-between text-[13px] font-bold text-slate-900">
-                      <span>Month Due:</span>
-                      <span>{formatINR(monthPending)}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setShowLedgerDropdown((v) => !v)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-50 cursor-pointer"
+                >
                   <div>
-                    <p className="text-[10.5px] uppercase tracking-wider text-slate-300 font-semibold">
-                      Total Sum Payable to Farmer
+                    <p className="text-[13.5px] font-bold text-slate-900 flex items-center gap-1.5">
+                      <FileText className="w-4 h-4 text-[#15803D]" />
+                      <span>Merged Farmer Bill &amp; Ledger</span>
                     </p>
-                    <p className="text-[11px] text-slate-300">
-                      Prev ({formatINR(prevRemaining)}) + Month Due ({formatINR(monthPending)})
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Carry-forward + current ({formatINR(totalSumPayable)}) • {ledgerNewestFirst.length} entries
                     </p>
                   </div>
-                  <p className="text-[18px] font-extrabold text-amber-300">
-                    {formatINR(totalSumPayable)}
-                  </p>
-                </div>
-              </div>
+                  <ChevronDown
+                    className={`w-4 h-4 text-slate-500 transition-transform ${
+                      showLedgerDropdown ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setPayAmount(pendingPayable > 0 ? String(pendingPayable) : '');
-                  setShowPayModal(true);
-                }}
-                className="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-[13px] font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-              >
-                <IndianRupee className="w-4 h-4 text-amber-300" />
-                <span>+ Add Payout to {farmer.name}</span>
-              </button>
-
-              {/* Month-wise Bill & Payment Status (FIFO Allocation) */}
-              <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-slate-100">
-                  <p className="text-[12.5px] font-bold text-slate-800">
-                    Month-wise Payment Status ({monthlyLedger.months.length} months)
-                  </p>
-                  <p className="text-[11px] text-slate-400">
-                    Payments settle the oldest unpaid month first; remaining due carries forward.
-                  </p>
-                </div>
-
-                {monthlyLedger.months.length === 0 ? (
-                  <p className="p-5 text-center text-[13px] text-slate-400">
-                    No monthly procurement bills yet.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-slate-100">
-                    {monthlyLedger.months.map((m) => (
+                {showLedgerDropdown && (
+                  <div className="p-3 pt-1 space-y-3 border-t border-slate-100 bg-[#F4F8F5]/60">
+                    {/* Month Switcher */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 px-3 py-2 flex items-center justify-between">
                       <button
-                        key={m.monthISO}
                         type="button"
-                        onClick={() => setBillMonth(m.monthISO)}
-                        className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${
-                          m.monthISO === billMonth ? 'bg-emerald-50/60' : 'hover:bg-slate-50'
-                        }`}
+                        onClick={() => shiftBillMonth(-1)}
+                        className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer"
                       >
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-[13.5px] font-bold text-slate-900">
-                            {m.monthLabel}
-                          </span>
-                          <span
-                            className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
-                              m.status === 'Paid'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : m.status === 'Partial'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-rose-100 text-rose-700'
-                            }`}
-                          >
-                            {m.status}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-4 gap-1 text-[11px]">
-                          <div>
-                            <p className="text-slate-400">Bill</p>
-                            <p className="font-bold text-slate-800">{formatINR(m.billed)}</p>
-                          </div>
-                          <div>
-                            <p className="text-slate-400">Carry-Fwd</p>
-                            <p className="font-semibold text-slate-600">{formatINR(m.openingDue)}</p>
-                          </div>
-                          <div>
-                            <p className="text-slate-400">Paid (FIFO)</p>
-                            <p className="font-bold text-emerald-700">{formatINR(m.allocatedPaid)}</p>
-                          </div>
-                          <div className="text-right">
-                            <p className="text-slate-400">Due</p>
-                            <p
-                              className={`font-bold ${
-                                m.closingDue > 0 ? 'text-amber-600' : 'text-emerald-700'
-                              }`}
-                            >
-                              {formatINR(m.closingDue)}
-                            </p>
-                          </div>
-                        </div>
+                        <ChevronLeft className="w-4 h-4" />
                       </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Farmer Chronological Ledger */}
-              <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
-                <div className="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between">
-                  <p className="text-[12.5px] font-bold text-slate-800">
-                    Farmer Ledger ({ledgerNewestFirst.length} entries)
-                  </p>
-                  <span className="text-[11px] text-slate-400">Newest first</span>
-                </div>
-
-                {ledgerNewestFirst.length === 0 ? (
-                  <p className="p-6 text-center text-[13px] text-slate-400">
-                    No ledger entries yet.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-slate-100">
-                    {ledgerNewestFirst.map((row) => (
-                      <div
-                        key={row.id}
-                        className="px-4 py-2.5 flex items-center justify-between gap-2"
+                      <div className="text-center">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                          Merged Payout Period
+                        </p>
+                        <p className="text-[14.5px] font-bold text-slate-900">
+                          {formatMonthLabel(billMonth)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => shiftBillMonth(1)}
+                        className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 cursor-pointer"
                       >
-                        <div className="min-w-0">
-                          <p className="text-[13px] font-semibold text-slate-800 truncate">
-                            {row.particulars}
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* 2-Column Merged Payout Card */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-sm">
+                      <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-100 flex items-center justify-between">
+                        <span className="text-[12px] font-bold text-[#15803D] flex items-center gap-1.5">
+                          <FileText className="w-3.5 h-3.5" />
+                          Merged Farmer Bill
+                        </span>
+                        <span className="text-[11px] font-semibold text-emerald-700">
+                          Carry-Forward + Current
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 divide-x divide-slate-100">
+                        <div className="p-3.5 space-y-1.5">
+                          <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                            1. Previous Balance
                           </p>
-                          <p className="text-[11px] text-slate-400">{row.date}</p>
+                          <div className="flex justify-between text-[12px] text-slate-600">
+                            <span>Purchased:</span>
+                            <span className="font-semibold">{formatINR(prevTotal)}</span>
+                          </div>
+                          <div className="flex justify-between text-[12px] text-emerald-700">
+                            <span>Paid:</span>
+                            <span className="font-semibold">-{formatINR(prevPaid)}</span>
+                          </div>
+                          <div className="pt-1.5 border-t border-slate-100 flex justify-between text-[13px] font-bold">
+                            <span className="text-slate-700">Unpaid:</span>
+                            <span
+                              className={
+                                prevRemaining > 0 ? 'text-amber-600' : 'text-emerald-700'
+                              }
+                            >
+                              {formatINR(prevRemaining)}
+                            </span>
+                          </div>
                         </div>
-                        <div className="text-right shrink-0">
-                          {row.amountPlus > 0 ? (
-                            <p className="text-[13px] font-bold text-amber-600">
-                              +{formatINR(row.amountPlus)}
-                            </p>
-                          ) : (
-                            <p className="text-[13px] font-bold text-emerald-600">
-                              -{formatINR(row.paidMinus)}
-                            </p>
-                          )}
-                          <p className="text-[10.5px] text-slate-500 font-medium">
-                            Due: {formatINR(row.balance)}
+
+                        <div className="p-3.5 space-y-1.5">
+                          <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                            2. This Month
                           </p>
+                          <div className="flex justify-between text-[12px] text-slate-600">
+                            <span>Milk Qty:</span>
+                            <span className="font-semibold">{monthLitres.toFixed(1)} L</span>
+                          </div>
+                          <div className="flex justify-between text-[12px] text-slate-600">
+                            <span>Total:</span>
+                            <span className="font-semibold">{formatINR(monthTotal)}</span>
+                          </div>
+                          <div className="flex justify-between text-[12px] text-emerald-700">
+                            <span>Paid:</span>
+                            <span className="font-semibold">-{formatINR(monthPaid)}</span>
+                          </div>
+                          <div className="pt-1.5 border-t border-slate-100 flex justify-between text-[13px] font-bold text-slate-900">
+                            <span>Month Due:</span>
+                            <span>{formatINR(monthPending)}</span>
+                          </div>
                         </div>
                       </div>
-                    ))}
+
+                      <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
+                        <div>
+                          <p className="text-[10.5px] uppercase tracking-wider text-slate-300 font-semibold">
+                            Total Sum Payable to Farmer
+                          </p>
+                          <p className="text-[11px] text-slate-300">
+                            Prev ({formatINR(prevRemaining)}) + Month Due ({formatINR(monthPending)})
+                          </p>
+                        </div>
+                        <p className="text-[18px] font-extrabold text-amber-300">
+                          {formatINR(totalSumPayable)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPayAmount(pendingPayable > 0 ? String(pendingPayable) : '');
+                        setShowPayModal(true);
+                      }}
+                      className="w-full py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-[13px] font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                    >
+                      <IndianRupee className="w-4 h-4 text-amber-300" />
+                      <span>+ Add Payout to {farmer.name}</span>
+                    </button>
+
+                    {/* Month-wise Bill & Payment Status (FIFO Allocation) */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+                      <div className="px-4 py-2.5 border-b border-slate-100">
+                        <p className="text-[12.5px] font-bold text-slate-800">
+                          Month-wise Payment Status ({monthlyLedger.months.length} months)
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Payments settle the oldest unpaid month first; remaining due carries forward.
+                        </p>
+                      </div>
+
+                      {monthlyLedger.months.length === 0 ? (
+                        <p className="p-5 text-center text-[13px] text-slate-400">
+                          No monthly procurement bills yet.
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {monthlyLedger.months.map((m) => (
+                            <button
+                              key={m.monthISO}
+                              type="button"
+                              onClick={() => setBillMonth(m.monthISO)}
+                              className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${
+                                m.monthISO === billMonth ? 'bg-emerald-50/60' : 'hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between mb-1.5">
+                                <span className="text-[13.5px] font-bold text-slate-900">
+                                  {m.monthLabel}
+                                </span>
+                                <span
+                                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                                    m.status === 'Paid'
+                                      ? 'bg-emerald-100 text-emerald-700'
+                                      : m.status === 'Partial'
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-rose-100 text-rose-700'
+                                  }`}
+                                >
+                                  {m.status}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-4 gap-1 text-[11px]">
+                                <div>
+                                  <p className="text-slate-400">Bill</p>
+                                  <p className="font-bold text-slate-800">{formatINR(m.billed)}</p>
+                                </div>
+                                <div>
+                                  <p className="text-slate-400">Carry-Fwd</p>
+                                  <p className="font-semibold text-slate-600">{formatINR(m.openingDue)}</p>
+                                </div>
+                                <div>
+                                  <p className="text-slate-400">Paid (FIFO)</p>
+                                  <p className="font-bold text-emerald-700">{formatINR(m.allocatedPaid)}</p>
+                                </div>
+                                <div className="text-right">
+                                  <p className="text-slate-400">Due</p>
+                                  <p
+                                    className={`font-bold ${
+                                      m.closingDue > 0 ? 'text-amber-600' : 'text-emerald-700'
+                                    }`}
+                                  >
+                                    {formatINR(m.closingDue)}
+                                  </p>
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Farmer Chronological Ledger */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+                      <div className="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between">
+                        <p className="text-[12.5px] font-bold text-slate-800">
+                          Farmer Ledger ({ledgerNewestFirst.length} entries)
+                        </p>
+                        <span className="text-[11px] text-slate-400">Newest first</span>
+                      </div>
+
+                      {ledgerNewestFirst.length === 0 ? (
+                        <p className="p-6 text-center text-[13px] text-slate-400">
+                          No ledger entries yet.
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-slate-100">
+                          {ledgerNewestFirst.map((row) => (
+                            <div
+                              key={row.id}
+                              className="px-4 py-2.5 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-[13px] font-semibold text-slate-800 truncate">
+                                  {row.particulars}
+                                </p>
+                                <p className="text-[11px] text-slate-400">{row.date}</p>
+                              </div>
+                              <div className="text-right shrink-0">
+                                {row.amountPlus > 0 ? (
+                                  <p className="text-[13px] font-bold text-amber-600">
+                                    +{formatINR(row.amountPlus)}
+                                  </p>
+                                ) : (
+                                  <p className="text-[13px] font-bold text-emerald-600">
+                                    -{formatINR(row.paidMinus)}
+                                  </p>
+                                )}
+                                <p className="text-[10.5px] text-slate-500 font-medium">
+                                  Due: {formatINR(row.balance)}
+                                </p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
+
+              {/* 10-Day Bills Generator */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3.5 shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[14px] font-bold text-slate-900">10-Day Purchase Bills</p>
+                    <p className="text-[11.5px] text-slate-500">
+                      Select month &amp; 10-day cycle to generate PDF bill
+                    </p>
+                  </div>
+                  <MonthPicker
+                    value={cycleMonth}
+                    onChange={(m) => {
+                      setCycleMonth(m);
+                      setCyclePdfPreview(null);
+                    }}
+                  />
+                </div>
+
+                {/* 10-Day Cycle Selector */}
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: '1-10' as const, label: '1st – 10th' },
+                    { id: '11-20' as const, label: '11th – 20th' },
+                    {
+                      id: '21-end' as const,
+                      label: `21st – ${cycleMonthLastDay}${cycleMonthLastDay === 31 ? 'st' : 'th'}`,
+                    },
+                  ].map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        setCycleSlot(c.id);
+                        setCyclePdfPreview(null);
+                      }}
+                      className={`py-2 px-2 rounded-xl text-[12.5px] font-bold border cursor-pointer transition-colors ${
+                        cycleSlot === c.id
+                          ? 'bg-emerald-50 border-[#15803D] text-[#15803D]'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Cycle Summary */}
+                <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3 grid grid-cols-3 gap-2 text-center">
+                  <div>
+                    <p className="text-[10.5px] font-bold uppercase text-slate-400">Milk Qty</p>
+                    <p className="text-[14px] font-extrabold text-slate-900 mt-0.5">
+                      {cycleLitres.toFixed(1)} L
+                    </p>
+                    <p className="text-[10.5px] text-slate-500">{cyclePurchases.length} entries</p>
+                  </div>
+                  <div>
+                    <p className="text-[10.5px] font-bold uppercase text-slate-400">Total Bill</p>
+                    <p className="text-[14px] font-extrabold text-[#15803D] mt-0.5">
+                      {formatINR(cycleAmount)}
+                    </p>
+                    <p className="text-[10.5px] text-emerald-700">Paid: {formatINR(cyclePaid)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10.5px] font-bold uppercase text-slate-400">Net Payable</p>
+                    <p className="text-[14px] font-extrabold text-amber-700 mt-0.5">
+                      {formatINR(cycleNetPayable)}
+                    </p>
+                    <p className="text-[10.5px] text-slate-500">{cycleRangeLabel}</p>
+                  </div>
+                </div>
+
+                {/* Generate & Share Actions */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerate10DayBill()}
+                    className="py-2.5 px-3 rounded-full bg-[#16A34A] hover:bg-emerald-700 text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4 shrink-0" />
+                    <span>Generate Bill</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSend10DayWhatsApp}
+                    className="py-2.5 px-3 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Send className="w-4 h-4 shrink-0" />
+                    <span>Share on WA</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Generated 10-Day PDF Preview & Download/Share */}
+              {cyclePdfPreview && (
+                <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[14px] font-bold text-slate-900 truncate">
+                        10-Day Bill Ready
+                      </p>
+                      <p className="text-[11.5px] text-slate-400 truncate">
+                        {cyclePdfPreview.filename}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {!Capacitor.isNativePlatform() && (
+                        <a
+                          href={cyclePdfPreview.blobUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
+                          title="Open PDF in new tab"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={cyclePdfPreview.download}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-emerald-700 text-white text-[13px] font-semibold cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>{Capacitor.isNativePlatform() ? 'Share / Save' : 'Download'}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <PdfCanvasPreview blobUrl={cyclePdfPreview.blobUrl} />
+                </div>
+              )}
             </div>
           );
         })()}
